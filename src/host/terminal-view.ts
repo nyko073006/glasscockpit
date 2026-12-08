@@ -29,6 +29,7 @@ import { type ClearGuardState, guardedClearInsert } from "./clear-guard";
 import { ChoiceModal } from "./file-viewer-modal";
 import type { HandoffCheck } from "../core/handoff-check";
 import { FileLinkProvider, type LinkTarget, UrlLinkProvider } from "./file-links";
+import { oscLinkUrl } from "../core/file-links";
 import { isDirSync, isFileSync } from "./file-viewer-fs";
 import { TranscriptReader, type TranscriptResult } from "./transcript-reader";
 
@@ -302,6 +303,14 @@ export class TerminalView extends ItemView {
         open: (url) => { window.open(url, "_blank"); },
       }),
     );
+    // Nachtrag 44f: OSC-8-Hyperlinks (Claude Code schickt Markdown-Links so) nach derselben Regel und auf demselben Weg wie die
+    // Weblinks; xterms eigener Weg (confirm, dann window.open() ohne Adresse) öffnete in Obsidian nichts.
+    pane.setOscLinkHandler((event, uri) => {
+      const url = oscLinkUrl(uri, event, hostPlatform(), this.deps.settings().webLinks);
+      if (url === null) return;
+      event.preventDefault();
+      window.open(url, "_blank");
+    });
     // Weich scrollen (Nachtrag 43f): Schalter, Sitzungsart und Tempo je Ereignis frisch. Übernommen wird nur, wenn die Sitzung mit
     // der Einstellung gestartet wurde (Meta): in einer alten Sitzung ist Claudes Beschleunigung an. Ausschalten wirkt sofort.
     this.unbindWheel = pane.attachSmoothWheel({
@@ -520,6 +529,14 @@ export class TerminalView extends ItemView {
         const { cols, rows } = startSize(this.pane.fittedSize());
         const spawned = manager.spawn({ id, ...plan.spawn, cols, rows, meta: plan.meta });
         if (!spawned.ok) {
+          // node-pty nennt bei posix_spawnp keinen errno; Shell, Ordner und Zeit helfen beim Nachsehen (03.12.2026).
+          console.error("Glasscockpit: Start gescheitert", {
+            zeit: new Date().toISOString(),
+            file: plan.spawn.file,
+            args: plan.spawn.args,
+            cwd: plan.spawn.cwd,
+            fehler: spawned.error,
+          });
           this.showError(classifyLoadError(spawned.error, hostPlatform()).message);
           return;
         }

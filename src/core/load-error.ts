@@ -29,9 +29,11 @@ const KLASSEN: Klasse[] = [
     kind: "spawn-helper",
     muster: ["posix_spawnp failed"],
     titel: "Der Prozess ließ sich nicht starten (spawn-helper)",
+    // node-pty 1.1.0 meldet keinen errno: Derselbe Text kommt auch bei einem kurzen Startfehler (03.12.2026).
     hinweis:
-      "spawn-helper muss neben pty.node liegen und ausführbar sein (chmod 755), dann npm run deploy. " +
-      "Prüfe auch, ob die Shell existiert.",
+      "Oft scheitert der Start nur kurz: Tab schließen und neu öffnen. " +
+      "Bleibt der Fehler, muss spawn-helper neben pty.node liegen und ausführbar sein (chmod 755), dann npm run deploy. " +
+      "Prüfe auch, ob die Shell existiert. Die Entwicklerkonsole nennt Shell und Ordner des gescheiterten Starts.",
   },
   {
     kind: "abi",

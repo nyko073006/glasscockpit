@@ -135,3 +135,12 @@ describe("classifyLoadError unter Windows", () => {
     expect(mac.message).not.toContain("Strg+Umschalt+I");
   });
 });
+
+describe("03.12.2026: posix_spawnp schlägt oft nur kurz fehl", () => {
+  it("der Hinweis nennt zuerst „Tab schließen und neu öffnen“, erst danach chmod und deploy", () => {
+    const m = classifyLoadError(ECHT.spawnHelper, "darwin").message;
+    const neu = m.indexOf("Tab schließen und neu öffnen");
+    expect(neu).toBeGreaterThan(m.indexOf("Hinweis:"));
+    expect(neu).toBeLessThan(m.indexOf("chmod 755"));
+  });
+});

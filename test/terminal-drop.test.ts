@@ -49,6 +49,7 @@ vi.mock("../src/host/terminal-pane", () => ({
     attachSmoothWheel() {
       return () => {};
     }
+    setOscLinkHandler() {}
   },
 }));
 vi.mock("../src/host/file-links", () => ({ FileLinkProvider: class {}, UrlLinkProvider: class {} }));

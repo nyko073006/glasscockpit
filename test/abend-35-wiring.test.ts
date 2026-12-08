@@ -70,3 +70,21 @@ describe("Abend 35: Klick auf /clear verkabelt", () => {
     expect(tab).toContain("Ein Klick auf /clear im Terminal einer Claude-Sitzung schreibt es in die Eingabezeile. Enter drückst du selbst.");
   });
 });
+
+// Nachtrag 44f: OSC-8-Links (Claude Code schickt Markdown-Links so) laufen über xterms linkHandler. Die Pane setzt ihn hinter
+// denselben Druckwächter wie die Provider (Abend 37), sonst löste ein Druck außerhalb, losgelassen über dem Link, ihn aus.
+describe("Nachtrag 44f: linkHandler für OSC-8-Links verkabelt", () => {
+  const pane = read("src/host/terminal-pane.ts");
+  it("TerminalPane.setOscLinkHandler setzt term.options.linkHandler, activate nur bei einem Druck im Terminal", () => {
+    const body = method(pane, "setOscLinkHandler(");
+    expect(body).toMatch(/this\.term\.options\.linkHandler = \{\s*activate: \(event, uri\) => \{\s*if \(this\.presses\.active\(\)\) activate\(event, uri\);\s*\},\s*\};/);
+    expect(body).not.toMatch(/allowNonHttpProtocols/);
+  });
+  it("die View setzt ihn direkt nach dem UrlLinkProvider", () => {
+    const view = read("src/host/terminal-view.ts");
+    const url = view.indexOf("new UrlLinkProvider(");
+    const osc = view.indexOf("pane.setOscLinkHandler(");
+    expect(url).toBeGreaterThanOrEqual(0);
+    expect(osc).toBeGreaterThan(url);
+  });
+});

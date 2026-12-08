@@ -2,7 +2,7 @@ import { posix, win32 } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   type BufferLineLike, bufferRowOf, candidatesWithQuotes, cdTargets, type CellRow, exceedsLimit, extendCandidates, formatBytes, IMAGE_MIME, imageInfo, imageMime, isRelativePath, lineSeparatorOf, linkBases,
-  linkModifierDown, logicalLine, looksBinary, MAX_PATH_PROBES, MAX_PATH_WORDS, mergeRecent, opensOnClick, pathCandidates, plainLeftClick, ProbeBudget,
+  linkModifierDown, logicalLine, looksBinary, MAX_PATH_PROBES, MAX_PATH_WORDS, mergeRecent, opensOnClick, oscLinkUrl, pathCandidates, plainLeftClick, ProbeBudget,
   quotedCandidates, resolveCandidatePath, resolveViaBases, saveDecision, toolPaths, urlRanges, vaultRelative, WORD_SEAM_ROWS, wordLine,
 } from "../src/core/file-links";
 import { modKeyName } from "../src/core/keymap";
@@ -1167,5 +1167,32 @@ describe("urlRanges (Nachtrag 43h: Weblinks)", () => {
   });
   it("Gegentest: andere Schemata, nacktes Schema und Wortteile zählen nicht", () => {
     expect(urls("ftp://a.de file:///etc/x javascript:alert(1) https:// xhttps://a.de")).toEqual([]);
+  });
+});
+
+describe("Nachtrag 44f: oscLinkUrl, Ziel eines OSC-8-Hyperlinks", () => {
+  const click = (k: Partial<{ button: number; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) =>
+    ({ button: 0, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...k });
+  const url = "https://github.com/nyko073006/glasscockpit/releases/tag/0.4.1";
+  it("Cmd+Klick mit eingeschalteter Einstellung liefert die Adresse unverändert", () => {
+    expect(oscLinkUrl(url, click({ metaKey: true }), "darwin", true)).toBe(url);
+    expect(oscLinkUrl("http://a.de/x?y=1#z", click({ metaKey: true }), "darwin", true)).toBe("http://a.de/x?y=1#z");
+  });
+  it("einfacher Klick, Mittelklick oder Cmd+Ctrl öffnet nichts", () => {
+    expect(oscLinkUrl(url, click(), "darwin", true)).toBeNull();
+    expect(oscLinkUrl(url, click({ metaKey: true, button: 1 }), "darwin", true)).toBeNull();
+    expect(oscLinkUrl(url, click({ metaKey: true, ctrlKey: true }), "darwin", true)).toBeNull();
+  });
+  it("Einstellung aus: auch Cmd+Klick öffnet nichts", () => {
+    expect(oscLinkUrl(url, click({ metaKey: true }), "darwin", false)).toBeNull();
+  });
+  it("Windows: Ctrl+Klick öffnet, Cmd (Meta) nicht", () => {
+    expect(oscLinkUrl(url, click({ ctrlKey: true }), "win32", true)).toBe(url);
+    expect(oscLinkUrl(url, click({ metaKey: true }), "win32", true)).toBeNull();
+  });
+  it("Gegentest: andere Schemata, nacktes Schema und Unsinn öffnen nichts", () => {
+    for (const bad of ["file:///etc/passwd", "javascript:alert(1)", "obsidian://open?vault=x", "https://", "kein link", ""]) {
+      expect(oscLinkUrl(bad, click({ metaKey: true }), "darwin", true)).toBeNull();
+    }
   });
 });

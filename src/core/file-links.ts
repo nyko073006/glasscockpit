@@ -642,3 +642,19 @@ export function urlRanges(text: string): UrlRange[] {
   }
   return result;
 }
+
+/**
+ * Nachtrag 44f: Ziel eines OSC-8-Hyperlinks (Claude Code schickt Markdown-Links so). Gleiche Regel wie bei den Web-URLs: nur mit
+ * eingeschalteter Einstellung, nur Cmd+Klick (Windows Ctrl+Klick), nur http und https. null heißt nichts öffnen.
+ */
+export function oscLinkUrl(uri: string, event: ClickKeys, platform: Platform, enabled: boolean): string | null {
+  if (!enabled || !opensOnClick(event, platform)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    return null;
+  }
+  // Ein nacktes „https://“ wirft schon in new URL; einen leeren Host gibt es bei http(s) nicht.
+  return parsed.protocol === "http:" || parsed.protocol === "https:" ? uri : null;
+}

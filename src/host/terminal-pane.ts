@@ -229,6 +229,20 @@ export class TerminalPane {
     };
   }
 
+  /**
+   * Nachtrag 44f: Klick auf einen OSC-8-Hyperlink (Claude Code schickt Markdown-Links so). Ohne linkHandler fragt xterm per confirm
+   * und ruft window.open() ohne Adresse; das liefert in Obsidian null, es öffnet sich nichts (gemessen 24.11.2026). activate nur
+   * bei einem Druck, der im Terminal begann (wie die Provider, Abend 37). Nicht-http-Schemata filtert xterm vorher selbst
+   * (allowNonHttpProtocols bleibt aus).
+   */
+  setOscLinkHandler(activate: (event: MouseEvent, uri: string) => void): void {
+    this.term.options.linkHandler = {
+      activate: (event, uri) => {
+        if (this.presses.active()) activate(event, uri);
+      },
+    };
+  }
+
   /** Pufferzeile y (ab 1, wie xterms IBufferRange) als Zellen; null außerhalb des Puffers. */
   bufferRow(y: number): CellRow | null {
     if (this.disposed) return null;
