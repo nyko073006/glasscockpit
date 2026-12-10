@@ -1,3 +1,4 @@
+import { en } from "../src/core/texts/en";
 import { describe, expect, it } from "vitest";
 import {
   REMINDERS_LIST_SCRIPT,
@@ -62,7 +63,7 @@ describe("dueReminders", () => {
 
   it("lässt Künftiges weg, setzt since bei Überfälligem und sortiert nach Fälligkeit, dann Name", () => {
     expect(dueReminders(alle, heute, { lists: [], overdue: true })).toEqual([
-      { ...alle[2], since: "10.11." },
+      { ...alle[2], since: "2026-11-10" },
       { ...alle[3], since: null },
       { ...alle[1], since: null },
     ]);
@@ -113,4 +114,8 @@ describe("Skripte", () => {
     expect(REMINDERS_SET_SCRIPT).toContain("set completed of reminder id (item 1 of argv) to ((item 2 of argv) is \"true\")");
     expect(REMINDERS_SET_SCRIPT).not.toContain("whose");
   });
+});
+
+it("zeigt die Zeitüberschreitung auf Englisch", () => {
+  expect(reminderErrorText("ETIMEDOUT", en)).toBe("Reminders: no response after 20 s");
 });

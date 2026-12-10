@@ -109,7 +109,7 @@ describe("Verdrahtung in main.ts (Abend 41)", () => {
   it("stopSession löscht die Datei der Claude-ID, nicht bei Shell-Tabs", () => {
     const stop = body("private stopSession(");
     expect(stop).toContain("this.settingsFiles?.remove(claudeIdOf(record))");
-    expect(stop).toContain('record.kind !== "shell"');
+    expect(stop).toContain('isClaudeLike(record.kind)');
   });
   it("der Launcher bekommt SettingsFiles und SystemRoot aus dem Host", () => {
     expect(main).toMatch(/settingsFiles, systemRoot: process\.env\.SystemRoot \}/);

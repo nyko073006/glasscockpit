@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cmdShimCommandLine, escapeCmdArgument, escapeCmdCommand } from "../src/core/cmd-shim";
+import { cmdBatchCommandLine, cmdShimCommandLine, escapeCmdArgument, escapeCmdCommand } from "../src/core/cmd-shim";
 
 // Erwartungen von Hand nach dem Verfahren von cross-spawn (escapeArgument mit doubleEscape) gerechnet:
 // Backslashes vor " und am Ende verdoppeln, " → \", in " einschließen, dann Metazeichen zweimal mit ^ versehen.
@@ -63,5 +63,17 @@ describe("cmdShimCommandLine", () => {
   it("Startnachricht mit & und %PATH% erscheint nur in der geschützten Form", () => {
     const zeile = cmdShimCommandLine(shim, ["a&b %PATH%"]);
     expect(zeile).toBe(`/d /s /c "${shim} ^^^"a^^^&b^^^ ^^^%PATH^^^%^^^""`);
+  });
+});
+
+describe("cmdBatchCommandLine", () => {
+  it("übergibt an eine Batch-Datei Argumente mit Leerzeichen und leere Argumente in einfachen Quote-Paaren", () => {
+    expect(cmdBatchCommandLine("C:\\Program Files\\Demo & Co\\demo.bat", ["a b", "", "a&b"])).toBe(
+      '/d /e:on /v:off /s /c ""C:\\Program Files\\Demo & Co\\demo.bat" "a b" "" "a&b""',
+    );
+  });
+
+  it.each(["%", "!", '"', "\n"])("verwirft mehrdeutige Batch-Argumente mit %j", (arg) => {
+    expect(cmdBatchCommandLine("C:\\demo.bat", [arg])).toBeNull();
   });
 });

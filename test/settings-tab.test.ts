@@ -1,12 +1,21 @@
+import { Window } from "happy-dom";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Setting, type App } from "obsidian";
-import { DEFAULT_SETTINGS, invalidMessage, type CockpitSettings } from "../src/core/settings";
+import { DEFAULT_SETTINGS, effectiveSoundFile, invalidMessage, validateSetting, type CockpitSettings } from "../src/core/settings";
+import { EFFORT_STEPS } from "../src/core/constants";
+import { parseSearches } from "../src/core/research";
+import { resolveCredentials } from "../src/core/telegram";
+import { verifyNative } from "../src/core/native-verify";
+import { texts, type Reason } from "../src/core/i18n";
+import type { Texts } from "../src/core/texts/en";
 import type { Platform } from "../src/core/platform-path";
 import type { SessionStore } from "../src/core/session-store";
-import { hostPlatform } from "../src/host/host-platform";
+import { hostPlatform, hostTarget } from "../src/host/host-platform";
 import { CockpitSettingTab } from "../src/host/settings-tab";
+import { isGerman } from "../scripts/lib/german-literals.ts";
+import { EN_NEUTRAL as neutraleTabellenwerte } from "./helpers/en-gleich";
 import { ROOT } from "./helpers/files";
 import { ON_WINDOWS } from "./helpers/platform";
 
@@ -18,17 +27,22 @@ const h = vi.hoisted(() => ({
   rows: [] as unknown[],
   divs: [] as unknown[],
   notices: [] as string[],
+  tips: [] as string[],
+  divTexts: [] as string[],
+  sendTelegram: vi.fn(),
   pluginDirOf: vi.fn((): string | null => null),
   nativeInstalled: vi.fn((): boolean => false),
   downloadNative: vi.fn(),
   realDownloadDeps: vi.fn((_platform: string) => ({})),
   loaded: false,
+  uiLanguage: "de" as "de" | "en",
 }));
 
 vi.mock("obsidian", () => {
   const log = h.log;
-  const newDiv = () => {
-    const div = { empty: vi.fn(), createDiv: vi.fn(() => newDiv()), remove: vi.fn() };
+  const newDiv = (opts?: { text?: string }) => {
+    if (opts?.text !== undefined) h.divTexts.push(opts.text);
+    const div = { empty: vi.fn(), createDiv: vi.fn((o?: { text?: string }) => newDiv(o)), remove: vi.fn() };
     h.divs.push(div);
     return div;
   };
@@ -44,6 +58,7 @@ vi.mock("obsidian", () => {
     get rows() { return this.r; }
     set rows(v: number) { this.r = v; log.push({ inputRows: v }); }
     addEventListener(event: string, cb: () => void) { this.listeners[event] = cb; }
+    setAttribute(_name: string, _value: string) {}
     addClass(cls: string) { log.push({ inputClass: cls }); }
   }
   class Comp {
@@ -67,9 +82,10 @@ vi.mock("obsidian", () => {
     onChange(cb: (v: unknown) => void) { this.changeCb = cb; return this; }
     setPlaceholder(p: string) { log.push({ placeholder: p }); return this; }
     setButtonText(t: string) { this.text = t; log.push({ button: t }); return this; }
-    setDisabled(d: boolean) { if (d) log.push({ buttonDisabled: true }); return this; }
+    disabled = false;
+    setDisabled(d: boolean) { this.disabled = d; if (d) log.push({ buttonDisabled: true }); return this; }
     setIcon() { return this; }
-    setTooltip(t: string) { this.tooltip = t; return this; }
+    setTooltip(t: string) { this.tooltip = t; h.tips.push(t); return this; }
     onClick(cb: () => unknown) { this.clickCb = cb; return this; }
     addOption(v: string, l: string) { log.push({ option: [v, l] }); return this; }
   }
@@ -82,7 +98,7 @@ vi.mock("obsidian", () => {
     settingEl = {
       addClass: (cls: string) => { log.push({ rowClass: cls }); },
       insertAdjacentElement: vi.fn(),
-      createDiv: vi.fn(() => newDiv()),
+      createDiv: vi.fn((o?: { text?: string }) => newDiv(o)),
       ownerDocument: { createDocumentFragment: () => ({ createDiv: () => newDiv() }) },
     };
     descs: string[] = [];
@@ -118,11 +134,12 @@ vi.mock("obsidian", () => {
   class Notice { constructor(msg: string) { h.notices.push(msg); } }
   return { PluginSettingTab, Setting, Notice, requestUrl: vi.fn() };
 });
+vi.mock("../src/host/telegram-send", () => ({ sendTelegram: h.sendTelegram }));
 vi.mock("../src/host/native-download", () => ({ downloadNative: h.downloadNative, nativeInstalled: h.nativeInstalled }));
 vi.mock("../src/host/native-download-fetch", () => ({ pluginDirOf: h.pluginDirOf, realDownloadDeps: h.realDownloadDeps }));
 
 type FakeComp = {
-  kind: string; value: unknown; text: string; tooltip: string;
+  kind: string; value: unknown; text: string; tooltip: string; disabled: boolean;
   changeCb?: (v: unknown) => void; clickCb?: () => unknown;
   inputEl: { type: string; listeners: Record<string, () => void> };
   setValue(v: unknown): unknown; getValue(): unknown;
@@ -138,7 +155,8 @@ const log = h.log;
 let current: CockpitSettings;
 const store = {
   settings: () => current,
-  updateSetting: vi.fn((): { ok: true } | { ok: false; reason: string } => ({ ok: true })),
+  updateSetting: vi.fn((): { ok: true } | { ok: false; reason: Reason } => ({ ok: true })),
+  updateSettings: vi.fn((_patch: Partial<CockpitSettings>): { ok: true } | { ok: false; reason: Reason } => ({ ok: true })),
 };
 
 function makeTab(overrides: Partial<CockpitSettings> = {}, platform: Platform = hostPlatform()): Tab {
@@ -147,7 +165,7 @@ function makeTab(overrides: Partial<CockpitSettings> = {}, platform: Platform = 
     radars: [{ name: "Alpha", stateFile: "~/a/state.json" }, { name: "Beta", stateFile: "~/b/state.json" }],
     ...overrides,
   };
-  const plugin = { manifest: { version: "9.9.9" }, nativeLoader: { isLoaded: () => h.loaded } };
+  const plugin = { manifest: { version: "9.9.9" }, uiLanguage: () => h.uiLanguage, nativeLoader: { isLoaded: () => h.loaded } };
   return new CockpitSettingTab({} as App, plugin as unknown as ConstructorParameters<typeof CockpitSettingTab>[1], store as unknown as SessionStore, platform) as Tab;
 }
 
@@ -156,6 +174,10 @@ beforeEach(() => {
   h.rows.length = 0;
   h.divs.length = 0;
   h.notices.length = 0;
+  h.tips.length = 0;
+  h.divTexts.length = 0;
+  h.sendTelegram.mockReset();
+  store.updateSettings.mockClear();
   store.updateSetting.mockClear();
   store.updateSetting.mockImplementation(() => ({ ok: true }));
   h.pluginDirOf.mockClear();
@@ -163,6 +185,7 @@ beforeEach(() => {
   h.downloadNative.mockReset();
   h.realDownloadDeps.mockClear();
   h.loaded = false;
+  h.uiLanguage = "de";
 });
 
 type Item = { name?: string; type?: string; heading?: string; items?: Item[]; render?: (s: unknown, g?: unknown) => void | (() => void) };
@@ -228,6 +251,89 @@ function clickExtra(tab: CockpitSettingTab, name: string): void {
 function clickButton(tab: CockpitSettingTab, name: string, text: string): void {
   openRow(tab, name).comps.find((c) => c.kind === "button" && c.text === text)!.clickCb!();
 }
+
+// Für die Eingaberegeln das tatsächliche Verhalten von input und textarea verwenden.
+function domTextRow(tab: Tab, name: string, doc: Document) {
+  const parent = doc.createElement("div");
+  doc.body.appendChild(parent);
+  const row = new Setting(parent);
+  const draw = (tag: "input" | "textarea", bind: (field: unknown) => void) => {
+    const inputEl = doc.createElement(tag);
+    parent.appendChild(inputEl);
+    bind({
+      inputEl, getValue: () => inputEl.value,
+      setValue: (value: string) => { inputEl.value = value; },
+    });
+    return row;
+  };
+  Object.assign(row, {
+    addText: (bind: (field: unknown) => void) => draw("input", bind),
+    addTextArea: (bind: (field: unknown) => void) => draw("textarea", bind),
+  });
+  findDef(tab.getSettingDefinitions() as Item[], name).render!(row);
+  return parent.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea")!;
+}
+
+it.each(["continuePrompt", "handoffPrompt"] as const)("bewahrt im Eingabefeld für %s echte Zeilenumbrüche bis zum Speichern", key => {
+  const win = new Window();
+  const custom = "Erste Zeile\nZweite Zeile";
+  const tab = makeTab({ [key]: custom });
+  const field = domTextRow(tab, texts("de")[`settings.${key}.name`], win.document as unknown as Document);
+  expect(field.value).toBe(custom);
+  field.value += "\nDritte Zeile";
+  field.dispatchEvent(new win.Event("change") as unknown as Event);
+  expect(store.updateSetting).toHaveBeenLastCalledWith(key, custom + "\nDritte Zeile");
+  store.updateSetting.mockImplementation(() => ({ ok: false, reason: () => "ungültig" }));
+  field.value = "";
+  field.dispatchEvent(new win.Event("change") as unknown as Event);
+  field.dispatchEvent(new win.Event("blur") as unknown as Event);
+  expect(field.value).toBe(custom);
+  clickExtra(tab, texts("de")[`settings.${key}.name`]);
+  expect(store.updateSetting).toHaveBeenLastCalledWith(key, DEFAULT_SETTINGS[key]);
+});
+
+it("erhält nach Sprachwechsel und Download-Abschluss den neuen Projektpfad im Eingabefeld", async () => {
+  const win = new Window();
+  const doc = win.document as unknown as Document;
+  const tab = makeTab();
+  h.pluginDirOf.mockReturnValue("/plugin");
+  let finish!: () => void;
+  let progress!: (step: string) => void;
+  h.downloadNative.mockImplementation(async (_o, _d, report) => {
+    progress = report;
+    report("download");
+    await new Promise<void>(resolve => { finish = resolve; });
+    return { ok: true, files: 3 };
+  });
+  let visible!: FakeRow;
+  let draft!: HTMLInputElement | HTMLTextAreaElement;
+  const draw = () => {
+    doc.body.replaceChildren();
+    visible = openRow(tab, texts(h.uiLanguage)["settings.native.name"]);
+    draft = domTextRow(tab, texts(h.uiLanguage)["settings.projectsRoot.name"], doc);
+  };
+  tab.update.mockImplementation(draw);
+  draw();
+  visible.comps.find(c => c.kind === "button")!.clickCb!();
+  h.uiLanguage = "en";
+  tab.update();
+  expect(visible.descs.at(-1)).toBe("Downloading binaries…");
+  const input = draft;
+  draft.value = "mein ungespeicherter Projektpfad";
+  draft.focus();
+  progress("install");
+  expect(visible.descs.at(-1)).toBe("Installing…");
+  h.nativeInstalled.mockReturnValue(true);
+  finish();
+  await vi.waitFor(() => expect(h.notices).toHaveLength(1));
+  expect(draft).toBe(input);
+  expect(doc.activeElement).toBe(input);
+  expect(draft.value).toBe("mein ungespeicherter Projektpfad");
+  expect(visible.descs.at(-1)).toContain("Binaries present");
+  expect(visible.comps.find(c => c.kind === "button")?.disabled).toBe(false);
+  h.pluginDirOf.mockReturnValue(null);
+  h.nativeInstalled.mockReturnValue(false);
+});
 
 // Wert des ersten Steuerelements dieser Art, nachdem render auf einem frischen Fake lief.
 function valueOf(defs: Item[], name: string, kind: string): unknown {
@@ -399,12 +505,12 @@ describe("Einstellungsseite (Abend 34)", () => {
     const tab = makeTab();
     const row = openRow(tab, "Projektordner");
     const field = row.comps.find((c) => c.kind === "text")!;
-    store.updateSetting.mockImplementation(() => ({ ok: false, reason: "zu lang" }));
+    store.updateSetting.mockImplementation(() => ({ ok: false, reason: () => "zu lang" }));
     field.setValue("neu");
     field.inputEl.listeners.change!();
     expect(store.updateSetting).toHaveBeenCalledWith("projectsRoot", "neu");
     expect(row.descEl.toggleClass).toHaveBeenLastCalledWith("cockpit-setting-error", true);
-    expect(row.descs.at(-1)).toBe(invalidMessage("zu lang", current.projectsRoot));
+    expect(row.descs.at(-1)).toBe(invalidMessage(() => "zu lang", current.projectsRoot, texts(h.uiLanguage)));
     field.inputEl.listeners.blur!();
     expect(field.getValue()).toBe(String(current.projectsRoot));
   });
@@ -580,9 +686,9 @@ describe("Einstellungsseite (Abend 34)", () => {
 
   it("Vorgabe-Knopf nennt den Grund, wenn die Vorgabe abgelehnt wird, und zeichnet trotzdem neu", () => {
     const tab = makeTab();
-    store.updateSetting.mockImplementation(() => ({ ok: false, reason: "Paar passt nicht" }));
+    store.updateSetting.mockImplementation(() => ({ ok: false, reason: (t: Texts) => t["settings.reason.belowHandoff"] }));
     clickExtra(tab, "Kontext: Warnschwelle (Tokens)");
-    expect(h.notices).toEqual(["Vorgabe geht nicht: Paar passt nicht"]);
+    expect(h.notices).toEqual(["Vorgabe geht nicht: muss unter der Handoff-Schwelle liegen"]);
     expect(tab.update).toHaveBeenCalledTimes(1);
   });
 
@@ -676,7 +782,7 @@ describe("Einstellungsseite (Abend 34)", () => {
       const def = findDef(defs, name);
       const row = new Setting({} as HTMLElement) as unknown as FakeRow;
       def.render!(row, {});
-      store.updateSetting.mockImplementation(() => ({ ok: false, reason: "geht nicht" }));
+      store.updateSetting.mockImplementation(() => ({ ok: false, reason: () => "geht nicht" }));
       if (name === "Radar hinzufügen") row.comps[0]!.clickCb!();
       else row.comps[0]!.inputEl.listeners.change!();
       expect(row.descEl.toggleClass).toHaveBeenLastCalledWith("cockpit-setting-error", true);
@@ -688,7 +794,7 @@ describe("Einstellungsseite (Abend 34)", () => {
 
   it("Namen sind je Gruppe eindeutig (Obsidian bildet daraus den Schlüssel der Zeile)", () => {
     const groups = (makeTab().getSettingDefinitions() as Item[]).filter((d) => d.type === "group");
-    expect(groups.map((g) => g.heading)).toEqual(["Sitzungen", "Binärdateien", "Terminal", "Benachrichtigung", "Telegram", "Dashboard", "Radare", "Research"]);
+    expect(groups.map((g) => g.heading)).toEqual(["Sitzungen", "Eigene Befehle", "Binärdateien", "Terminal", "Benachrichtigung", "Telegram", "Dashboard", "Radare", "Research"]);
     for (const g of groups) {
       const names = (g.items ?? []).map((i) => i.name).filter((n): n is string => !!n);
       expect(new Set(names).size, g.heading).toBe(names.length);
@@ -707,12 +813,13 @@ describe("Einstellungsseite (Abend 34)", () => {
     expect(h.nativeInstalled).toHaveBeenCalledTimes(1);
   });
 
-  it("Binärdateien laden: Ergebnis als Notice, danach zeichnet update() die Seite neu", async () => {
+  it("Binärdateien laden: Ergebnis als Notice, danach ist nur die Download-Zeile aktualisiert", async () => {
     const tab = makeTab();
     h.pluginDirOf.mockReturnValue("/plugin");
     h.downloadNative.mockResolvedValue({ ok: true, files: 3 });
     clickButton(tab, "Terminal-Binärdateien (node-pty)", "Binärdateien laden");
-    await vi.waitFor(() => expect(tab.update).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(h.notices).toHaveLength(1));
+    expect(tab.update).not.toHaveBeenCalled();
     expect(h.notices).toEqual(["Binärdateien geladen (3 Dateien). Neue Sitzungen starten jetzt."]);
     h.pluginDirOf.mockReturnValue(null);
   });
@@ -737,9 +844,10 @@ describe("Einstellungsseite (Abend 34)", () => {
     try {
       const tab = makeTab({}, "win32");
       clickButton(tab, "Terminal-Binärdateien (node-pty)", "Binärdateien laden");
-      await vi.waitFor(() => expect(tab.update).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(h.notices).toHaveLength(1));
+      expect(tab.update).not.toHaveBeenCalled();
       expect(lastRow.descs.some((d) => d.includes("für diesen PC"))).toBe(true);
-      expect(h.realDownloadDeps).toHaveBeenCalledWith("win32");
+      expect(h.realDownloadDeps).toHaveBeenCalledWith("win32", expect.anything());
     } finally {
       Object.defineProperty(process, "platform", original);
       h.pluginDirOf.mockReturnValue(null);
@@ -761,11 +869,12 @@ describe("Einstellungsseite (Abend 34)", () => {
       h.realDownloadDeps.mockClear();
       await mitPlattform(plattform, geladen, async (tab) => {
         clickButton(tab, "Terminal-Binärdateien (node-pty)", "Binärdateien laden");
-        await vi.waitFor(() => expect(tab.update).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() => expect(h.notices).toHaveLength(1));
+        expect(tab.update).not.toHaveBeenCalled();
         expect(lastRow.descs.some((d) => d.includes(hinweis)), `${plattform}: ${hinweis}`).toBe(true);
       });
       expect(h.notices, `${plattform}, geladen ${geladen}`).toEqual([notice]);
-      expect(h.realDownloadDeps).toHaveBeenCalledWith(plattform);
+      expect(h.realDownloadDeps).toHaveBeenCalledWith(plattform, expect.anything());
     }
     h.pluginDirOf.mockReturnValue(null);
   });
@@ -775,7 +884,7 @@ describe("Ausschluss-Schalter (Abend 33)", () => {
   const SPERRE = "Ausgeschlossene Dateien für Claude sperren";
   const SANDBOX = "Auch Shell-Befehle sperren (Sandbox)";
 
-  it("beide Schalter im Abschnitt Terminal direkt nach „Rechteabfragen überspringen“ und vor der IDE-Brücke", () => {
+  it("beide Schalter im Abschnitt Terminal nach den Rechte-Einstellungen und vor der IDE-Brücke", () => {
     const terminal: string[] = [];
     let inTerminal = false;
     for (const e of record(makeTab()) as Record<string, unknown>[]) {
@@ -784,7 +893,7 @@ describe("Ausschluss-Schalter (Abend 33)", () => {
     }
     const i = terminal.indexOf("Rechteabfragen überspringen");
     expect(i).toBeGreaterThanOrEqual(0);
-    expect(terminal.slice(i, i + 4)).toEqual(["Rechteabfragen überspringen", SPERRE, SANDBOX, "IDE-Brücke für Claude-Sitzungen"]);
+    expect(terminal.slice(i, i + 5)).toEqual(["Rechteabfragen überspringen", "Codex: Rechteabfragen überspringen", SPERRE, SANDBOX, "IDE-Brücke für Claude-Sitzungen"]);
   });
 
   it("Sandbox gesperrt, wenn die Sperre aus ist, frei, wenn sie an ist", () => {
@@ -899,7 +1008,7 @@ describe("Karte „Heute“: Einstellungen (Abend 44)", () => {
   it("focusHeading heißt „Überschrift der Tagespunkte“ mit neuer Beschreibung", () => {
     const rows = rowsOf(record(makeTab({}, "darwin")));
     expect(Object.keys(rows)).not.toContain("Überschrift des Tagesfokus");
-    expect(rows["Überschrift der Tagespunkte"]).toContainEqual({ desc: "Die Punkte unter dieser Überschrift im heutigen Briefing stehen in der Karte „Heute“; die ersten zwei zeigt die Kanzel. Eine Zeile." });
+    expect(rows["Überschrift der Tagespunkte"]).toContainEqual({ desc: "Die Punkte unter dieser Überschrift im heutigen Briefing erscheinen in der Karte „Heute“. Die Cockpit-Ansicht zeigt die ersten zwei. Eine Zeile." });
   });
 
   it("darwin: der Erinnerungen-Schalter ist frei, ohne Windows-Zusatz", () => {
@@ -946,5 +1055,412 @@ describe("Karte „Heute“: Einstellungen (Abend 44)", () => {
       text.inputEl.listeners.change!();
       expect(store.updateSetting, name).toHaveBeenLastCalledWith(key, stored);
     }
+  });
+});
+
+describe("Spracheinstellung", () => {
+  it("steht als erstes Feld ohne Überschrift mit den Optionen auto, de, en", () => {
+    h.uiLanguage = "en";
+    const tab = makeTab();
+    const first = (tab.getSettingDefinitions() as Item[])[0];
+    expect(first.name).toBe("Sprache / Language");
+    expect(first.type).toBeUndefined();
+    const row = rowsOf(record(tab))["Sprache / Language"]!;
+    expect(row.filter((e) => "option" in (e as object))).toEqual([
+      { option: ["auto", "Same as Obsidian"] },
+      { option: ["de", "Deutsch"] },
+      { option: ["en", "English"] },
+    ]);
+  });
+
+  it("zeichnet die Seite nach dem Wechsel der Sprache neu", () => {
+    h.uiLanguage = "en";
+    const tab = makeTab();
+    openRow(tab, "Sprache / Language").comps.find((c) => c.kind === "dropdown")!.changeCb!("de");
+    expect(store.updateSetting).toHaveBeenLastCalledWith("language", "de");
+    expect(tab.update).toHaveBeenCalledOnce();
+  });
+
+  it("zeigt bei deutscher Obsidian-Sprache den deutschen Text für Wie Obsidian", () => {
+    h.uiLanguage = "de";
+    const tab = makeTab();
+    const entries = rowsOf(record(tab))["Sprache / Language"]!;
+    expect(entries).toContainEqual({ option: ["auto", "Wie Obsidian"] });
+    expect(entries).toContainEqual({ desc: "„Wie Obsidian“ wählt Deutsch, wenn Obsidian auf Deutsch läuft, sonst Englisch. Standardtexte und die Suche nach den voreingestellten Überschriften im Vault folgen der Sprache. Eigene Texte und Überschriften bleiben erhalten. Befehlsnamen wechseln nach dem Neuladen von Obsidian." });
+  });
+});
+
+describe("Einstellungsseite zweisprachig (Abend 46, Task 4)", () => {
+  const en = texts("en");
+  // Alle englischen Textwerte; Funktionen mit der Taste Ctrl aufgerufen (die Seiten unten laufen unter win32).
+  const enWerte = new Set(Object.values(en).map((v) => (typeof v === "function" ? (v as (m: string) => string)("Ctrl") : v)));
+  // Radare und Binärdatei-Zeile haben Namen mit Zahl und Status aus Textfunktionen; sie prüft Task 5 (unten) mit allen Zuständen.
+  const TASK_5 = (name: string) => name === "" || name === en["settings.radar.add"] || /^Radar \d+$/.test(name);
+  const SONDER = new Set([en["settings.language.name"], en["settings.language.desc"]])
+  const ohneMarken = (t: string) => t.replace(/\{[a-zäöüß]+\}/g, "");
+
+  // Eine Beschreibung ist ein Tabellentext oder ein Tabellentext mit angehängter Zusatzzeile (Windows, Mac).
+  const ausTabelle = (text: string) => enWerte.has(text) || [...enWerte].some((w) => typeof w === "string" && w !== "" && text.startsWith(w) && enWerte.has(text.slice(w.length)));
+  const descsOf = (row: unknown[]) => row.filter((e) => "desc" in (e as object)).map((e) => (e as { desc: string }).desc);
+
+  it("jedes Feld hat englische Texte", () => {
+    h.uiLanguage = "en";
+    const rows = rowsOf(record(makeTab({}, "win32")));
+    let geprueft = 0;
+    for (const [name, row] of Object.entries(rows)) {
+      if (TASK_5(name)) continue;
+      expect(enWerte.has(name), `Name nicht aus der englischen Tabelle: ${name}`).toBe(true);
+      if (!SONDER.has(name)) expect(isGerman(name), `deutscher Name: ${name}`).toBe(false);
+      if (name === en["settings.native.name"]) continue;
+      for (const desc of descsOf(row)) {
+        expect(ausTabelle(desc), `Beschreibung nicht aus der englischen Tabelle: ${desc}`).toBe(true);
+        if (!SONDER.has(desc)) expect(isGerman(ohneMarken(desc)), `deutsche Beschreibung: ${desc}`).toBe(false);
+      }
+      geprueft++;
+    }
+    expect(geprueft).toBeGreaterThan(90);
+  });
+
+  it("Sprachwechsel ohne Zwischenspeicher", () => {
+    // Seite zuerst deutsch gebaut und gezeichnet, dann umgeschaltet: jede Zeile muss wie eine frisch englisch gebaute Seite aussehen.
+    h.uiLanguage = "de";
+    const tab = makeTab({}, "win32");
+    record(tab);
+    h.uiLanguage = "en";
+    const umgeschaltet = record(tab);
+    const defsUm = tab.getSettingDefinitions() as Item[];
+    const frisch = makeTab({}, "win32");
+    const defsFrisch = frisch.getSettingDefinitions() as Item[];
+    // Namen, Beschreibungen, Überschriften der Definitionen (auch der Zeilen, die ihre Texte schon beim Aufbau tragen)
+    const flach = (defs: Item[]) => defs.flatMap((d) => (d.type === "group" ? [{ heading: d.heading }, ...(d.items ?? [])] : [d])).map((d) => ({ heading: d.heading, name: d.name, desc: (d as { desc?: string }).desc }));
+    expect(flach(defsUm)).toEqual(flach(defsFrisch));
+    // Alles, was render zeichnet: Namen, Beschreibungen, Optionen, Platzhalter, Knöpfe
+    expect(umgeschaltet).toEqual(record(frisch));
+    expect(umgeschaltet.length).toBeGreaterThan(300);
+    const items = defsUm.flatMap((d) => (d.type === "group" ? d.items ?? [] : [d]));
+    expect(items.map((i) => i.name)).toContain(en["settings.projectsRoot.name"]);
+    const headings = defsUm.filter((d) => d.type === "group").map((d) => d.heading!);
+    expect(headings.length).toBe(9);
+    for (const heading of headings) {
+      expect(enWerte.has(heading), heading).toBe(true);
+      expect(isGerman(heading), heading).toBe(false);
+    }
+  });
+
+  it("Windows-Varianten auf Englisch", () => {
+    h.uiLanguage = "en";
+    const win = rowsOf(record(makeTab({}, "win32")));
+    const FIXED = en["settings.fixedPrompt.name"];
+    const SANDBOX = en["settings.claudeExclusionSandbox.name"];
+    expect(Object.keys(win)).toContain(FIXED);
+    expect(Object.keys(win)).toContain(SANDBOX);
+    expect(descsOf(win[FIXED]!)[0]).toContain("Ctrl+C");
+    expect(descsOf(win[SANDBOX]!)[0]!.endsWith(en["settings.claudeExclusionSandbox.desc.win"])).toBe(true);
+    expect(Object.keys(win)).toContain(en["settings.windowsShell.name"]);
+    const mac = rowsOf(record(makeTab({}, "darwin")));
+    expect(Object.keys(mac)).toContain(FIXED);
+    expect(descsOf(mac[FIXED]!)[0]).toContain("Cmd+C");
+    expect(descsOf(mac[SANDBOX]!)[0]!.endsWith(en["settings.claudeExclusionSandbox.desc.win"])).toBe(false);
+    expect(Object.keys(mac)).not.toContain(en["settings.windowsShell.name"]);
+  });
+});
+
+// Aktionen, Meldungen und Radare: Die englische Seite zeigt auch Fehlergründe auf Englisch.
+describe("Einstellungsseite: Aktionen, Meldungen und Radare zweisprachig (Abend 46, Task 5)", () => {
+  const en = texts("en");
+  const de = texts("de");
+  const alteTexte = new Set(JSON.parse(readFileSync(join(ROOT, "test/fixtures/de-texts-0.4.2.json"), "utf8")) as string[]);
+  const tabellenWerte = (t: Texts) => new Set(Object.values(t).map((v) => (typeof v === "function" ? (v as (...a: string[]) => string)("Ctrl", "Ctrl") : v)));
+  const enWerte = tabellenWerte(en);
+  const EN_NEUTRAL = new Set(Object.values(neutraleTabellenwerte));
+  const deWerte = tabellenWerte(de);
+  const ohneMarken = (t: string) => t.replace(/\{(?:ordner|datei|auftrag)\}/g, "");
+
+  // Technische Werte ohne Sprache: Stufen von --effort, Farbwerte, der Ton unter Windows.
+  const SOUND_WIN = effectiveSoundFile("win32", "", process.env.SystemRoot ?? "");
+  const technisch = (t: string) => (EFFORT_STEPS as readonly string[]).filter((s) => s !== "aus").includes(t) || /^#[0-9a-f]{6}$/i.test(t) || t === SOUND_WIN;
+
+  const SUCHEN = "claude\n a | b | c\n | stars | 5\nx | fork | 3\nq | stars | 99";
+  const SUCH_GRUENDE = parseSearches(SUCHEN).errors.map((e) => e.reason);
+  const ohneToken = async (_text: string, _s: unknown, _home: string, _platform: string, language: { texts(): Texts }) => resolveCredentials(null, null, "", language.texts());
+  const LADE_GRUND = (() => { const r = verifyNative({ "pty.node": "0".repeat(64) }, []); if (r.ok) throw new Error("Prüfung unerwartet ok"); return r.reason; })();
+
+  /** Probleme eines englisch gezeigten Textes; leer = in Ordnung. */
+  function probleme(text: string): string[] {
+    if (text === "" || technisch(text)) return [];
+    const liste: string[] = [];
+    if (alteTexte.has(text) && !EN_NEUTRAL.has(text)) liste.push("steht in de-texts-0.4.2.json");
+    if (deWerte.has(text) && !enWerte.has(text)) liste.push("ist ein deutscher Tabellentext");
+    if (isGerman(ohneMarken(text))) liste.push("isGerman");
+    return liste;
+  }
+
+  /** Alles, was die Seite zeigt: Namen, Beschreibungen, Überschriften, Knöpfe, Platzhalter, Optionen, Tooltips, Fehlerzeilen. */
+  function sammle(tab: CockpitSettingTab): string[] {
+    h.tips.length = 0;
+    h.divTexts.length = 0;
+    const texte: string[] = [];
+    for (const e of record(tab) as Record<string, unknown>[]) {
+      for (const k of ["name", "desc", "heading", "button", "placeholder"]) if (typeof e[k] === "string") texte.push(e[k] as string);
+      if (Array.isArray(e.option)) texte.push(e.option[1] as string);
+    }
+    return [...texte, ...h.tips, ...h.divTexts];
+  }
+
+  type Zustand = { radars: number; dir: string | null; installed: boolean; suchen: string };
+  const ZUSTAENDE: Zustand[] = [
+    { radars: 2, dir: "/plugin", installed: true, suchen: SUCHEN },
+    { radars: 1, dir: null, installed: false, suchen: DEFAULT_SETTINGS.researchSearches },
+    { radars: 0, dir: "/plugin", installed: false, suchen: DEFAULT_SETTINGS.researchSearches },
+  ];
+  function seite(sprache: "de" | "en", platform: Platform, z: Zustand): CockpitSettingTab {
+    h.uiLanguage = sprache;
+    h.pluginDirOf.mockReturnValue(z.dir);
+    h.nativeInstalled.mockReturnValue(z.installed);
+    const radars = [{ name: "Alpha", stateFile: "~/a/state.json" }, { name: "Beta", stateFile: "~/b/state.json" }].slice(0, z.radars);
+    return makeTab({ radars, researchSearches: z.suchen }, platform);
+  }
+  const aufraeumen = () => { h.pluginDirOf.mockReturnValue(null); h.nativeInstalled.mockReturnValue(false); };
+
+  it("englische Seite ohne deutschen Rest (Mac und Windows, alle Zeilen, Zustände der Binärdateien, Radare und Suchen)", () => {
+    try {
+      const alle: string[] = [];
+      for (const platform of ["darwin", "win32"] as const) {
+        for (const z of ZUSTAENDE) {
+          const texte = sammle(seite("en", platform, z));
+          // Präfix und Prüfgrund jeder Suchzeile erscheinen in der gewählten Sprache.
+          for (const t of texte) {
+            const m = /^Line (\d+): (.*)$/s.exec(t);
+            if (m) { expect(probleme(m[2]!), `${platform}: Grund „${m[2]}“`).toEqual([]); continue; }
+            expect(probleme(t), `${platform}: „${t}“`).toEqual([]);
+          }
+          alle.push(...texte);
+        }
+      }
+      expect(alle.length).toBeGreaterThan(900);
+      // Jede neue Textart kommt wirklich vor, sonst prüfte der Test sie nicht.
+      for (const erwartet of [
+        en["settings.native.button"], en["settings.native.noFs"], en["settings.telegram.testButton"], en["settings.radar.name"](1),
+        en["settings.radar.namePlaceholder"](2), en["settings.radar.pathPlaceholder"], en["settings.radar.remove"], en["settings.radar.add"],
+        en["settings.radar.addDesc"], en["settings.radar.fullHint"](2), en["settings.radar.visibleHint"], en["settings.reset.tooltip"],
+        en["settings.native.absent"]("x").slice(0, 16), en["settings.cockpitCrop.opt.full"], en["settings.newSessionOrder.opt.alpha"],
+      ]) expect(alle.some((t) => t.includes(erwartet)), erwartet).toBe(true);
+      expect(alle.filter((t) => t.startsWith("Line ")).length).toBe(2 * SUCH_GRUENDE.length);
+    } finally { aufraeumen(); }
+  });
+
+  it("der Test fängt deutschen Rest: Optionen, Knöpfe, Platzhalter und Tooltips (Gegenprobe der Prüfregel)", () => {
+    for (const deutsch of ["voll", "Alphabetisch", "Entfernen", "Radar hinzufügen", "Pfad zur state.json, ~ erlaubt", "Vorgabe", "Radare", "muss Text sein", "zugeschnitten", "Liste"]) {
+      expect(probleme(deutsch), deutsch).not.toEqual([]);
+    }
+    expect(probleme(en["settings.reset.tooltip"])).toEqual([]);
+    expect(probleme("Telegram")).toEqual([]);
+  });
+
+  it("Binärdateien: Beschreibung englisch, je Plattform und Stand", () => {
+    const { platform, arch } = hostTarget();
+    const ziel = `${platform}-${arch}`;
+    const hinweis = (rechner: string) => en["settings.native.hint"](rechner, "9.9.9");
+    try {
+      h.uiLanguage = "en";
+      for (const [plattform, rechner] of [["darwin", "this Mac"], ["win32", "this PC"]] as const) {
+        const tab = seite("en", plattform, ZUSTAENDE[0]!);
+        expect(openRow(tab, en["settings.native.name"]).descs.at(-1), plattform).toBe(`Binaries present for ${ziel}. ${hinweis(rechner)}`);
+        expect(openRow(seite("en", plattform, ZUSTAENDE[2]!), en["settings.native.name"]).descs.at(-1)).toBe(`Binaries missing for ${ziel}. ${hinweis(rechner)}`);
+        expect(openRow(seite("en", plattform, ZUSTAENDE[1]!), en["settings.native.name"]).descs.at(-1)).toBe(`${en["settings.native.noFs"]} ${hinweis(rechner)}`);
+      }
+    } finally { aufraeumen(); }
+  });
+
+  it("Sprachwechsel zeichnet auch Tooltips, Platzhalter und Fehlerzeilen neu (kein Zwischenspeicher)", () => {
+    try {
+      const tab = seite("de", "win32", ZUSTAENDE[0]!);
+      const deutsch = sammle(tab);
+      expect(deutsch).toContain("Vorgabe");
+      h.uiLanguage = "en";
+      const umgeschaltet = sammle(tab);
+      expect(umgeschaltet).toEqual(sammle(seite("en", "win32", ZUSTAENDE[0]!)));
+      expect(umgeschaltet).not.toContain("Vorgabe");
+      expect(umgeschaltet).toContain(en["settings.reset.tooltip"]);
+    } finally { aufraeumen(); }
+  });
+
+  // (b) Der Grund einer ungültigen Eingabe und der Hinweis „gilt weiter“ stehen in der gewählten Sprache.
+  it.each(["de", "en"] as const)("Fehlergrund einer ungültigen Zahl in %s", (sprache) => {
+    h.uiLanguage = sprache;
+    const t = texts(sprache);
+    const tab = makeTab({ maxSessions: 7 });
+    const row = openRow(tab, t["settings.maxSessions.name"]);
+    const reason = validateSetting("maxSessions", Number.NaN)!;
+    store.updateSetting.mockImplementation(() => ({ ok: false, reason }));
+    row.comps.find((c) => c.kind === "text")!.inputEl.listeners.change!();
+    const desc = row.descs.at(-1)!;
+    expect(desc).toBe(invalidMessage(reason, 7, t));
+    if (sprache === "en") {
+      expect(desc).toBe("integer from 1 to 50 (still applies: 7)");
+      expect(desc).not.toMatch(/gilt weiter/);
+    } else {
+      expect(desc).toBe("ganze Zahl von 1 bis 50 (gilt weiter: 7)");
+    }
+  });
+
+  describe("Notices in der gewählten Sprache (c)", () => {
+    const sprachen = [["de", de], ["en", en]] as const;
+    const button = (tab: CockpitSettingTab, name: string) => openRow(tab, name).comps.find((c) => c.kind === "button")!;
+
+    it.each(sprachen)("Telegram-Test: Meldung, Testtext und Kerngrund auf %s", async (sprache, t) => {
+      h.uiLanguage = sprache;
+      h.sendTelegram.mockImplementation(ohneToken);
+      button(makeTab(), t["settings.telegramTest.name"]).clickCb!();
+      await vi.waitFor(() => expect(h.notices).toHaveLength(1));
+      expect(h.sendTelegram.mock.calls[0]?.[0]).toBe(t["dialog.telegramTest"]);
+      expect(h.notices[0]).toBe(t["settings.telegram.failed"](t["dialog.tokenFile"]));
+      if (sprache === "en") expect(probleme(h.notices[0]!)).toEqual([]);
+    });
+
+    it.each(sprachen)("Telegram-Test: gesendet in %s", async (sprache, t) => {
+      h.uiLanguage = sprache;
+      h.sendTelegram.mockResolvedValue({ ok: true });
+      button(makeTab(), t["settings.telegramTest.name"]).clickCb!();
+      await vi.waitFor(() => expect(h.notices).toHaveLength(1));
+      expect(h.notices).toEqual([sprache === "en" ? "Telegram: sent" : "Telegram: gesendet"]);
+    });
+
+    it.each(sprachen)("Radar speichern mit Fehler in %s (Hinzufügen, Entfernen, Name, Pfad)", (sprache, t) => {
+      h.uiLanguage = sprache;
+      store.updateSetting.mockImplementation(() => ({ ok: false, reason: (x: Texts) => x["settings.reason.radarMax"](2) }));
+      const tab = makeTab();
+      const erwartet = t["settings.radar.saveFailed"](t["settings.reason.radarMax"](2));
+      button(tab, t["settings.radar.add"]).clickCb!();
+      button(tab, t["settings.radar.name"](1)).clickCb!();
+      const felder = openRow(tab, t["settings.radar.name"](2)).comps.filter((c) => c.kind === "text");
+      felder[0]!.inputEl.listeners.change!();
+      felder[1]!.inputEl.listeners.change!();
+      expect(h.notices).toEqual([erwartet, erwartet, erwartet, erwartet]);
+      expect(erwartet).toBe(sprache === "en" ? "Radars: at most 2 radars" : "Radare: höchstens 2 Radare");
+    });
+
+    it.each(sprachen)("Vorgabe-Knopf mit abgelehnter Vorgabe in %s", (sprache, t) => {
+      h.uiLanguage = sprache;
+      store.updateSetting.mockImplementation(() => ({ ok: false, reason: (x: Texts) => x["settings.reason.belowHandoff"] }));
+      openRow(makeTab(), t["settings.contextWarn.name"]).comps.find((c) => c.kind === "extra")!.clickCb!();
+      expect(h.notices).toEqual([sprache === "en"
+        ? "Cannot restore the default: must be below the handoff threshold"
+        : "Vorgabe geht nicht: muss unter der Handoff-Schwelle liegen"]);
+    });
+
+    it.each(sprachen)("Binärdateien laden in %s: Erfolg, Neustart, Fehlschlag", async (sprache, t) => {
+      h.uiLanguage = sprache;
+      try {
+        h.pluginDirOf.mockReturnValue("/plugin");
+        const lauf = async (plattform: Platform, geladen: boolean, ergebnis: unknown) => {
+          h.notices.length = 0;
+          h.loaded = geladen;
+          h.downloadNative.mockResolvedValue(ergebnis);
+          const tab = makeTab({}, plattform);
+          button(tab, t["settings.native.name"]).clickCb!();
+          await vi.waitFor(() => expect(h.notices).toHaveLength(1));
+          return [...h.notices];
+        };
+        expect(await lauf("darwin", false, { ok: true, files: 3 })).toEqual([t["settings.native.done"](3)]);
+        // Die Fehlergründe des Downloads entstehen im Host: Er bekommt die Texte der gewählten Sprache (Aufrufer und Abhängigkeiten).
+        expect(h.downloadNative.mock.calls.at(-1)![3]).toBe(t);
+        expect(h.realDownloadDeps).toHaveBeenLastCalledWith("darwin", t);
+        expect(await lauf("win32", true, { ok: true, files: 3 })).toEqual([t["settings.native.doneRestart"](3)]);
+        const fehler = await lauf("darwin", false, { ok: false, reason: LADE_GRUND });
+        expect(fehler).toEqual([t["settings.native.failed"](LADE_GRUND(t))]);
+        if (sprache === "en") {
+          expect(fehler[0]).toBe("Binaries: File missing from the download: pty.node");
+          expect(isGerman(fehler[0]!)).toBe(false);
+          expect(en["settings.native.done"](3)).toBe("Binaries downloaded (3 files). New sessions can start now.");
+          expect(en["settings.native.doneRestart"](3)).toBe("Binaries downloaded (3 files). Restart Obsidian for them to take effect.");
+        }
+      } finally { aufraeumen(); }
+    });
+
+    it.each(sprachen)("Binärdateien laden in %s: die Schritte erscheinen in der Beschreibung", async (sprache, t) => {
+      h.uiLanguage = sprache;
+      try {
+        h.pluginDirOf.mockReturnValue("/plugin");
+        h.downloadNative.mockImplementation(async (_o: unknown, _d: unknown, report: (s: string) => void) => {
+          for (const schritt of ["download", "unpack", "verify", "install"]) report(schritt);
+          return { ok: true, files: 1 };
+        });
+        const tab = makeTab();
+        button(tab, t["settings.native.name"]).clickCb!();
+        await vi.waitFor(() => expect(h.notices).toHaveLength(1));
+        const schritte = lastRow.descs.slice(1, -1);
+        expect(schritte).toEqual([t["settings.native.step.download"], t["settings.native.step.unpack"], t["settings.native.step.verify"], t["settings.native.step.install"]]);
+        expect(schritte).toEqual(sprache === "en"
+          ? ["Downloading binaries…", "Unpacking…", "Checking checksums…", "Installing…"]
+          : ["Lade Binärdateien …", "Entpacke …", "Prüfe Prüfsummen …", "Installiere …"]);
+      } finally { aufraeumen(); }
+    });
+
+    it("wechselt während des Downloads die Sprache auch für den bereits entstandenen Fehler", async () => {
+      h.pluginDirOf.mockReturnValue("/plugin");
+      h.uiLanguage = "de";
+      let finish!: () => void;
+      h.downloadNative.mockImplementation(async () => {
+        await new Promise<void>((resolve) => { finish = resolve; });
+        return { ok: false, reason: (t: Texts) => t["settings.native.err.empty"] };
+      });
+      try {
+        button(makeTab(), de["settings.native.name"]).clickCb!();
+        h.uiLanguage = "en";
+        finish();
+        await vi.waitFor(() => expect(h.notices).toEqual(["Binaries: The download is empty."]));
+      } finally { aufraeumen(); }
+    });
+
+    // Klick-Handler lesen die Sprache bei jedem Klick: Die Seite ist deutsch gezeichnet, dann wird umgeschaltet.
+    it("ein Sprachwechsel nach dem Zeichnen gilt im Klick-Handler (kein Zwischenspeicher)", async () => {
+      h.uiLanguage = "de";
+      store.updateSetting.mockImplementation(() => ({ ok: false, reason: (x: Texts) => x["settings.reason.radarMax"](2) }));
+      h.sendTelegram.mockImplementation(ohneToken);
+      const tab = makeTab();
+      const add = button(tab, de["settings.radar.add"]);
+      const test = button(tab, de["settings.telegramTest.name"]);
+      const reset = openRow(tab, de["settings.contextWarn.name"]).comps.find((c) => c.kind === "extra")!;
+      h.pluginDirOf.mockReturnValue("/plugin");
+      h.downloadNative.mockImplementation(async (_o: unknown, _d: unknown, report: (s: string) => void) => { report("verify"); return { ok: false, reason: LADE_GRUND }; });
+      const laden = button(tab, de["settings.native.name"]);
+      const nativeRow = lastRow;
+      h.uiLanguage = "en";
+      try {
+        add.clickCb!();
+        reset.clickCb!();
+        test.clickCb!();
+        laden.clickCb!();
+        await vi.waitFor(() => expect(h.notices).toHaveLength(4));
+      } finally { aufraeumen(); }
+      // Radar und Vorgabe melden sofort, Download und Telegram danach (Reihenfolge der Antworten ist offen).
+      expect(h.notices.slice(0, 2)).toEqual(["Radars: at most 2 radars", "Cannot restore the default: at most 2 radars"]);
+      expect(h.notices.slice(2).sort()).toEqual(["Binaries: File missing from the download: pty.node", "Telegram: Token file is missing"].sort());
+      expect(nativeRow.descs).toContain("Checking checksums…");
+    });
+  });
+});
+
+describe("Eigene Befehle in den Einstellungen", () => {
+  it("speichert Namen und Befehlszeile aus derselben Zeile", () => {
+    const tab = makeTab();
+    const row = openRow(tab, "Hinzufügen");
+    const fields = row.comps.filter((component) => component.kind === "text");
+    fields[0]!.changeCb!("Demo");
+    fields[1]!.changeCb!('demo "a b"');
+    row.comps.find((component) => component.text === "Hinzufügen")!.clickCb!();
+    expect(store.updateSettings).toHaveBeenCalledWith({ customCommands: [{ name: "Demo", commandLine: 'demo "a b"' }] });
+    expect(tab.update).toHaveBeenCalledOnce();
+  });
+
+  it("benennt das Standardprogramm in derselben Änderung um", () => {
+    const tab = makeTab({ customCommands: [{ name: "Alt", commandLine: "demo" }], defaultProgram: "Alt" });
+    const row = openRow(tab, "Befehl „Alt“");
+    row.comps.find((component) => component.kind === "text")!.changeCb!("Neu");
+    row.comps.find((component) => component.text === "Speichern")!.clickCb!();
+    expect(store.updateSettings).toHaveBeenCalledWith({
+      defaultProgram: "Neu", customCommands: [{ name: "Neu", commandLine: "demo" }],
+    });
   });
 });

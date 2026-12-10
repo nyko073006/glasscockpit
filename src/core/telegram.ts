@@ -1,6 +1,8 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 // Telegram als vierter Benachrichtigungskanal (Abend 11). Reine Logik, kein Dateizugriff, kein Netz.
 // Das Token steht nie in einer Einstellung; es kommt bei jedem Versand frisch aus der .env-Datei.
-import type { AttentionSignal } from "./attention";
+import { bannerText, type AttentionSignal } from "./attention";
 import { shortPath } from "./claude-launch";
 import type { Platform } from "./platform-path";
 
@@ -19,7 +21,7 @@ export interface SendDecisionInput {
   gapMs: number;
 }
 
-export const TEST_TEXT = "🧪 Glasscockpit: Testnachricht";
+export const TEST_TEXT = texts("de")["dialog.telegramTest"];
 export const TOKEN_KEY = "TELEGRAM_BOT_TOKEN";
 const CHAT_ID_RE = /^-?\d+$/;
 
@@ -54,19 +56,19 @@ export function parseChatId(accessText: string | null): string | null {
 }
 
 /** Token und Chat-ID zusammenführen. Die Einstellung hat Vorrang vor access.json. Die Gründe nennen nie das Token. */
-export function resolveCredentials(envText: string | null, accessText: string | null, chatSetting: string): Resolved {
-  if (envText === null) return { ok: false, reason: "Datei mit dem Token fehlt" };
+export function resolveCredentials(envText: string | null, accessText: string | null, chatSetting: string, t: Texts = texts("de")): Resolved {
+  if (envText === null) return { ok: false, reason: t["dialog.tokenFile"] };
   const token = parseToken(envText);
-  if (token === null) return { ok: false, reason: `kein ${TOKEN_KEY} in der Datei` };
+  if (token === null) return { ok: false, reason: t["dialog.noToken"](TOKEN_KEY) };
   const own = chatSetting.trim();
   const chatId = own !== "" ? own : parseChatId(accessText);
-  if (chatId === null) return { ok: false, reason: "keine Chat-ID (Einstellung leer, access.json ohne allowFrom)" };
+  if (chatId === null) return { ok: false, reason: t["dialog.noChat"] };
   return { ok: true, token, chatId };
 }
 
 /** Nur Klartext, kein Inhalt aus der Unterhaltung: Sitzungsname und Ordner. */
-export function telegramText(signal: AttentionSignal, name: string, cwd: string, home: string, platform: Platform = "darwin"): string {
-  const head = signal === "done" ? `✅ ${name} ist fertig` : `❓ ${name} hat eine Frage`;
+export function telegramText(signal: AttentionSignal, name: string, cwd: string, home: string, platform: Platform = "darwin", t: Texts = texts("de")): string {
+  const head = `${signal === "done" ? "✅" : "❓"} ${bannerText(name, signal, t)}`;
   return cwd === "" ? head : `${head}\n${shortPath(cwd, home, platform)}`;
 }
 

@@ -1,10 +1,13 @@
+import { type CustomCommand, validCustomCommand } from "./programs";
 import { expandHomePath, type Platform } from "./platform-path";
+import { LANGUAGE_SETTINGS, type LanguageSetting, type Reason } from "./i18n";
+import type { Texts } from "./texts/en";
 import {
-  DEFAULT_ALERT_BANNER, DEFAULT_ALERT_GAP_MS, DEFAULT_BANNER_SECONDS, DEFAULT_HANDOFF_PREFIX, DEFAULT_BRIEFINGS_DIR, DEFAULT_CONTINUE_PROMPT, DEFAULT_PULL_INTERVAL_MIN, DEFAULT_ALERT_SOUND, DEFAULT_MARK_TAB, DEFAULT_MAX_SESSIONS,
+  DEFAULT_CUSTOM_COMMANDS, DEFAULT_PROGRAM, DEFAULT_LANGUAGE, DEFAULT_ALERT_BANNER, DEFAULT_ALERT_GAP_MS, DEFAULT_BANNER_SECONDS, DEFAULT_HANDOFF_PREFIX, DEFAULT_BRIEFINGS_DIR, DEFAULT_CONTINUE_PROMPT, DEFAULT_PULL_INTERVAL_MIN, DEFAULT_ALERT_SOUND, DEFAULT_MARK_TAB, DEFAULT_MAX_SESSIONS,
   DEFAULT_NOTIFY_ON_DONE, DEFAULT_NOTIFY_ON_QUESTION, DEFAULT_PROJECTS_ROOT, DEFAULT_SOUND_FILE, DEFAULT_QUIET_WHILE_AGENTS, DEFAULT_QUIET_MAX_AGE_MIN, DEFAULT_SHOW_OPEN_TASKS,
   DEFAULT_SKILL_BUTTONS, DEFAULT_TASKS_FILE, DEFAULT_RESUME_CONVERSATIONS, DEFAULT_REOPEN_AFTER_DISABLE, DEFAULT_FONT_SIZE, DEFAULT_SCROLLBACK, DEFAULT_MIN_CONTRAST, DEFAULT_TAB_SHADOW,
   DEFAULT_TELEGRAM_CHAT_ID, DEFAULT_TELEGRAM_ENV_FILE, DEFAULT_TELEGRAM_IDLE_MIN, DEFAULT_TELEGRAM_ON_DONE, DEFAULT_TELEGRAM_ON_QUESTION,
-  DEFAULT_USAGE_POLL_SEC, DEFAULT_WRITE_TOKENS_FILE, DEFAULT_RESEARCH_SEARCHES, DEFAULT_RESEARCH_MAX_AGE_MIN, DEFAULT_IDE_BRIDGE, DEFAULT_IDE_DIFF, DEFAULT_FILE_LINKS, DEFAULT_FILE_LINKS_CLAUDE_DIRS, DEFAULT_FILE_LINKS_SPACES, DEFAULT_CLEAR_LINK, DEFAULT_CHECK_BEFORE_CLEAR, DEFAULT_WEB_LINKS, DEFAULT_FILE_VIEWER_MAX_MB, DEFAULT_FILE_VIEWER_WIDTH_PCT, DEFAULT_FILE_VIEWER_HEIGHT_PCT, DEFAULT_FILE_VIEWER_FONT_SIZE, DEFAULT_FILE_VIEWER_AUTOCOMPLETE, DEFAULT_FILE_VIEWER_MARKDOWN, DEFAULT_FILE_VIEWER_IMAGES, DEFAULT_FILE_VIEWER_IMAGE_MAX_MB, DEFAULT_FILE_VIEWER_MD_COMMANDS, DEFAULT_FIXED_PROMPT, DEFAULT_SKIP_PERMISSIONS, DEFAULT_SMOOTH_SCROLL, DEFAULT_SCROLL_SPEED, DEFAULT_SCROLL_MAX_PER_FRAME,
+  DEFAULT_USAGE_POLL_SEC, DEFAULT_WRITE_TOKENS_FILE, DEFAULT_RESEARCH_SEARCHES, DEFAULT_RESEARCH_MAX_AGE_MIN, DEFAULT_IDE_BRIDGE, DEFAULT_IDE_DIFF, DEFAULT_FILE_LINKS, DEFAULT_FILE_LINKS_CLAUDE_DIRS, DEFAULT_FILE_LINKS_SPACES, DEFAULT_CLEAR_LINK, DEFAULT_CHECK_BEFORE_CLEAR, DEFAULT_WEB_LINKS, DEFAULT_FILE_VIEWER_MAX_MB, DEFAULT_FILE_VIEWER_WIDTH_PCT, DEFAULT_FILE_VIEWER_HEIGHT_PCT, DEFAULT_FILE_VIEWER_FONT_SIZE, DEFAULT_FILE_VIEWER_AUTOCOMPLETE, DEFAULT_FILE_VIEWER_MARKDOWN, DEFAULT_FILE_VIEWER_IMAGES, DEFAULT_FILE_VIEWER_IMAGE_MAX_MB, DEFAULT_FILE_VIEWER_MD_COMMANDS, DEFAULT_FIXED_PROMPT, DEFAULT_SKIP_PERMISSIONS, DEFAULT_CODEX_SKIP_PERMISSIONS, DEFAULT_SMOOTH_SCROLL, DEFAULT_SCROLL_SPEED, DEFAULT_SCROLL_MAX_PER_FRAME,
   DEFAULT_CLAUDE_EXCLUSION, DEFAULT_CLAUDE_EXCLUSION_SANDBOX,
   DEFAULT_TODAY_BRIEFING, DEFAULT_TASKS_ADD_HEADING, DEFAULT_REMINDERS_ENABLED, DEFAULT_REMINDERS_LISTS, DEFAULT_REMINDERS_OVERDUE, DEFAULT_REMINDERS_INTERVAL_MIN,
   DASHBOARD_LAYOUTS, DEFAULT_DASHBOARD_LAYOUT, COCKPIT_CROPS, DEFAULT_COCKPIT_CROP, NEW_SESSION_ORDERS, DEFAULT_NEW_SESSION_ORDER, DEFAULT_HIDDEN_PROJECT_DIRS,
@@ -17,17 +20,19 @@ import {
 export type DashboardLayout = (typeof DASHBOARD_LAYOUTS)[number];
 export type CockpitCrop = (typeof COCKPIT_CROPS)[number];
 export type NewSessionOrder = (typeof NEW_SESSION_ORDERS)[number];
+export type { LanguageSetting } from "./i18n";
 
 /** Ein Radar: Anzeigename und Pfad seiner state.json (leerer Pfad = nicht eingerichtet). */
 export interface RadarEntry { name: string; stateFile: string }
 
 export interface CockpitSettings {
-  projectsRoot: string; newSessionOrder: NewSessionOrder; hiddenProjectDirs: string; maxSessions: number; reopenAfterDisable: boolean; notifyOnDone: boolean; notifyOnQuestion: boolean;
+  customCommands: CustomCommand[]; defaultProgram: string;
+  language: LanguageSetting; projectsRoot: string; newSessionOrder: NewSessionOrder; hiddenProjectDirs: string; maxSessions: number; reopenAfterDisable: boolean; notifyOnDone: boolean; notifyOnQuestion: boolean;
   quietWhileAgents: boolean; quietMaxAgeMin: number; showOpenTasks: boolean;
   markTab: boolean; alertSound: boolean; alertBanner: boolean; soundFile: string; alertGapMs: number; bannerSeconds: number;
   briefingsDir: string; pullIntervalMin: number; continuePrompt: string;
   tasksFile: string; skillButtons: number; usagePollSec: number; writeTokensFile: boolean;
-  resumeConversations: boolean; fixedPrompt: boolean; smoothScroll: boolean; scrollSpeed: number; scrollMaxPerFrame: number; skipPermissions: boolean; claudeExclusion: boolean; claudeExclusionSandbox: boolean; fontSize: number; scrollback: number; minimumContrast: number; tabShadow: boolean;
+  resumeConversations: boolean; fixedPrompt: boolean; smoothScroll: boolean; scrollSpeed: number; scrollMaxPerFrame: number; skipPermissions: boolean; codexSkipPermissions: boolean; claudeExclusion: boolean; claudeExclusionSandbox: boolean; fontSize: number; scrollback: number; minimumContrast: number; tabShadow: boolean;
   ideBridge: boolean; ideDiff: boolean; handoffPrefix: string;
   fileLinks: boolean; fileLinksClaudeDirs: boolean; fileLinksSpaces: boolean; clearLink: boolean; checkBeforeClear: boolean; webLinks: boolean; fileViewerMaxMb: number; fileViewerWidthPct: number; fileViewerHeightPct: number; fileViewerFontSize: number; fileViewerAutocomplete: boolean;
   fileViewerImages: boolean; fileViewerImageMaxMb: number; fileViewerMarkdown: boolean; fileViewerMdText: string; fileViewerMdCode: string; fileViewerMdCommand: string; fileViewerMdHeading: string;
@@ -49,6 +54,9 @@ export interface CockpitSettings {
 }
 
 export const DEFAULT_SETTINGS: CockpitSettings = {
+  language: DEFAULT_LANGUAGE,
+  customCommands: DEFAULT_CUSTOM_COMMANDS,
+  defaultProgram: DEFAULT_PROGRAM,
   projectsRoot: DEFAULT_PROJECTS_ROOT,
   newSessionOrder: DEFAULT_NEW_SESSION_ORDER,
   hiddenProjectDirs: DEFAULT_HIDDEN_PROJECT_DIRS,
@@ -78,6 +86,7 @@ export const DEFAULT_SETTINGS: CockpitSettings = {
   scrollSpeed: DEFAULT_SCROLL_SPEED,
   scrollMaxPerFrame: DEFAULT_SCROLL_MAX_PER_FRAME,
   skipPermissions: DEFAULT_SKIP_PERMISSIONS,
+  codexSkipPermissions: DEFAULT_CODEX_SKIP_PERMISSIONS,
   claudeExclusion: DEFAULT_CLAUDE_EXCLUSION,
   claudeExclusionSandbox: DEFAULT_CLAUDE_EXCLUSION_SANDBOX,
   fontSize: DEFAULT_FONT_SIZE,
@@ -147,7 +156,20 @@ export const DEFAULT_SETTINGS: CockpitSettings = {
 
 export interface SettingsParse { settings: CockpitSettings; invalid: string[] }
 
-type Check = (value: unknown) => string | null;
+type Check = (value: unknown) => Reason | null;
+
+/** Feste Texte der Prüfgründe: der Schlüssel in der Texttabelle, aufgelöst erst bei der Anzeige. */
+type FixedReason = "text" | "nonEmpty" | "mdEnd" | "flag" | "hexColor" | "oneLine" | "oneLineNonEmpty" | "noParent" | "noVaultRoot" | "chatId" | "list" | "radarEntry" | "folderName" | "noDash" | "needsBridge" | "needsExclusion" | "belowHandoff" | "aboveWarn" | "belowP90" | "aboveMedian";
+const fixed = (id: FixedReason): Reason => (t) => t[`settings.reason.${id}`];
+const REASON = {
+  text: fixed("text"), nonEmpty: fixed("nonEmpty"), mdEnd: fixed("mdEnd"), flag: fixed("flag"), hexColor: fixed("hexColor"), oneLine: fixed("oneLine"),
+  oneLineNonEmpty: fixed("oneLineNonEmpty"), noParent: fixed("noParent"), noVaultRoot: fixed("noVaultRoot"), chatId: fixed("chatId"), list: fixed("list"),
+  radarEntry: fixed("radarEntry"), folderName: fixed("folderName"), noDash: fixed("noDash"), needsBridge: fixed("needsBridge"), needsExclusion: fixed("needsExclusion"),
+  belowHandoff: fixed("belowHandoff"), aboveWarn: fixed("aboveWarn"), belowP90: fixed("belowP90"), aboveMedian: fixed("aboveMedian"),
+} as const;
+
+/** „a, b oder c“ aus den erlaubten Werten: alle außer dem letzten mit Komma, dann das Bindewort der Sprache. */
+const choiceReason = (values: readonly string[]): Reason => (t) => t["settings.reason.choice"](values.slice(0, -1).join(", "), values[values.length - 1] ?? "");
 
 /** Grenzen der ganzen Zahlen: die Seite prüft streng dagegen, beim Laden wird auf sie geklemmt. */
 const RANGES = {
@@ -183,47 +205,47 @@ const RANGES = {
 type RangedKey = keyof typeof RANGES;
 
 const intIn = (min: number, max: number): Check => (v) =>
-  typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? null : `ganze Zahl von ${min} bis ${max}`;
+  typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? null : (t) => t["settings.reason.intRange"](min, max);
 /** Beliebige endliche Zahl im Bereich (Dezimalwerte erlaubt). */
 const numIn = (min: number, max: number): Check => (v) =>
-  typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? null : `Zahl von ${min} bis ${max}`;
+  typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? null : (t) => t["settings.reason.numRange"](min, max);
 /** Schlüssel mit Dezimalwerten: Klemmen beim Laden gilt auch für nicht ganze Zahlen. */
 const DECIMAL_KEYS: ReadonlyArray<string> = ["minimumContrast", "scrollSpeed"];
-const nonEmpty: Check = (v) => (typeof v === "string" && v.trim() !== "" ? null : "darf nicht leer sein");
-const flag: Check = (v) => (typeof v === "boolean" ? null : "muss an oder aus sein");
+const nonEmpty: Check = (v) => (typeof v === "string" && v.trim() !== "" ? null : REASON.nonEmpty);
+const flag: Check = (v) => (typeof v === "boolean" ? null : REASON.flag);
 
 /** Vault-relativer Ordner: getrimmt, ohne führende und abschließende Schrägstriche. */
 const stripSlashes = (v: string): string => v.trim().replace(/^\/+|\/+$/g, "").trim();
 
 /** Leer (Vorgabe des Themes) oder eine Farbe wie #ff6b6b. */
-const hexColor: Check = (v) => (typeof v === "string" && /^(#[0-9a-fA-F]{6})?$/.test(v) ? null : "leer oder Farbe wie #ff6b6b");
+const hexColor: Check = (v) => (typeof v === "string" && /^(#[0-9a-fA-F]{6})?$/.test(v) ? null : REASON.hexColor);
 
-const text: Check = (v) => (typeof v === "string" ? null : "muss Text sein");
+const text: Check = (v) => (typeof v === "string" ? null : REASON.text);
 /** Eine Zeile Text, leer erlaubt. */
-const oneLine: Check = (v) => (typeof v !== "string" ? "muss Text sein" : /[\r\n]/.test(v) ? "eine Zeile" : null);
+const oneLine: Check = (v) => (typeof v !== "string" ? REASON.text : /[\r\n]/.test(v) ? REASON.oneLine : null);
 
 /** Segmente eines Vault-Pfads: `/` und `\` trennen, jedes Segment wird getrimmt (`a/ ../b` ist ein `..`). */
 const segments = (path: string): string[] => path.split(/[\\/]/).map((p) => p.trim());
 
 /** Grund, wenn ein Segment `..` oder `.` ist (`.` zeigt auf die Vault-Wurzel, git pull dort!), sonst null. */
-function segmentProblem(path: string): string | null {
+function segmentProblem(path: string): Reason | null {
   const parts = segments(path);
-  if (parts.includes("..")) return "darf kein .. enthalten";
-  return parts.includes(".") ? "darf nicht auf die Vault-Wurzel zeigen (kein . als Ordner)" : null;
+  if (parts.includes("..")) return REASON.noParent;
+  return parts.includes(".") ? REASON.noVaultRoot : null;
 }
 
 /** Vault-relativer Ordner: leer erlaubt (nicht eingerichtet), sonst kein `..` und kein `.`. */
 const vaultDir: Check = (v) => {
-  if (typeof v !== "string") return "muss Text sein";
+  if (typeof v !== "string") return REASON.text;
   return segmentProblem(stripSlashes(v));
 };
 
 /** Vault-relative Markdown-Datei: leer erlaubt (nicht eingerichtet), sonst kein `..`/`.` und auf .md endend. */
 const vaultMdFile: Check = (v) => {
-  if (typeof v !== "string") return "muss Text sein";
+  if (typeof v !== "string") return REASON.text;
   const path = stripSlashes(v);
   if (path === "") return null;
-  return segmentProblem(path) ?? (path.endsWith(".md") ? null : "muss auf .md enden");
+  return segmentProblem(path) ?? (path.endsWith(".md") ? null : REASON.mdEnd);
 };
 
 /** Ein gültiger Eintrag der Radar-Liste (Namen und Pfad Text, beide dürfen leer sein). */
@@ -233,8 +255,15 @@ const isRadarEntry = (e: unknown): e is RadarEntry =>
 const trimRadar = (e: RadarEntry): RadarEntry => ({ name: e.name.trim(), stateFile: e.stateFile.trim() });
 
 const CHECKS: { [K in keyof CockpitSettings]: Check } = {
+  language: (v) => ((LANGUAGE_SETTINGS as readonly unknown[]).includes(v) ? null : choiceReason(LANGUAGE_SETTINGS)),
+  customCommands: (v) => {
+    if (!Array.isArray(v) || !v.every(validCustomCommand)) return (t) => t["settings.program.invalid"];
+    const names = v.map(({ name }) => name.trim().toLowerCase());
+    return new Set(names).size === names.length ? null : (t) => t["settings.program.duplicate"];
+  },
+  defaultProgram: (v) => typeof v === "string" && v.trim() !== "" ? null : REASON.nonEmpty,
   projectsRoot: text,
-  newSessionOrder: (v) => ((NEW_SESSION_ORDERS as readonly unknown[]).includes(v) ? null : "recent oder alpha"),
+  newSessionOrder: (v) => ((NEW_SESSION_ORDERS as readonly unknown[]).includes(v) ? null : choiceReason(NEW_SESSION_ORDERS)),
   maxSessions: intIn(...RANGES.maxSessions),
   notifyOnDone: flag,
   notifyOnQuestion: flag,
@@ -251,9 +280,9 @@ const CHECKS: { [K in keyof CockpitSettings]: Check } = {
   pullIntervalMin: intIn(...RANGES.pullIntervalMin),
   continuePrompt: nonEmpty,
   tasksFile: (v) => {
-    if (typeof v !== "string" || stripSlashes(v) === "") return "darf nicht leer sein";
+    if (typeof v !== "string" || stripSlashes(v) === "") return REASON.nonEmpty;
     const path = stripSlashes(v);
-    return segmentProblem(path) ?? (path.endsWith(".md") ? null : "muss auf .md enden");
+    return segmentProblem(path) ?? (path.endsWith(".md") ? null : REASON.mdEnd);
   },
   skillButtons: intIn(...RANGES.skillButtons),
   usagePollSec: intIn(...RANGES.usagePollSec),
@@ -264,6 +293,7 @@ const CHECKS: { [K in keyof CockpitSettings]: Check } = {
   scrollSpeed: numIn(...RANGES.scrollSpeed),
   scrollMaxPerFrame: intIn(...RANGES.scrollMaxPerFrame),
   skipPermissions: flag,
+  codexSkipPermissions: flag,
   claudeExclusion: flag,
   claudeExclusionSandbox: flag,
   reopenAfterDisable: flag,
@@ -296,25 +326,25 @@ const CHECKS: { [K in keyof CockpitSettings]: Check } = {
   fileViewerMdFrontmatter: hexColor,
   fileViewerMdCommands: text,
   // Leer erlaubt (Knopf aus); sonst jeder Text. Das Präfix wird nur am Anfang der ersten nichtleeren Zeile eines Blocks verglichen.
-  handoffPrefix: (v) => (typeof v === "string" ? null : "muss Text sein"),
+  handoffPrefix: (v) => (typeof v === "string" ? null : REASON.text),
   telegramOnDone: flag,
   telegramOnQuestion: flag,
   telegramEnvFile: nonEmpty,
   // Leer erlaubt (dann gilt allowFrom[0]); sonst nur Ziffern mit optionalem - vorn.
-  telegramChatId: (v) => (typeof v === "string" && /^(-?\d+)?$/.test(v.trim()) ? null : "leer oder nur Ziffern, optional mit - vorn"),
+  telegramChatId: (v) => (typeof v === "string" && /^(-?\d+)?$/.test(v.trim()) ? null : REASON.chatId),
   telegramIdleMin: intIn(...RANGES.telegramIdleMin),
   // Nur „muss Text sein“, leer erlaubt: eine ungültige Zeile blockiert das Speichern nicht, die Karte meldet sie je Zeile.
-  researchSearches: (v) => (typeof v === "string" ? null : "muss Text sein"),
+  researchSearches: (v) => (typeof v === "string" ? null : REASON.text),
   researchMaxAgeMin: intIn(...RANGES.researchMaxAgeMin),
-  dashboardLayout: (v) => ((DASHBOARD_LAYOUTS as readonly unknown[]).includes(v) ? null : "cockpit oder list"),
-  cockpitCrop: (v) => ((COCKPIT_CROPS as readonly unknown[]).includes(v) ? null : "crop oder full"),
+  dashboardLayout: (v) => ((DASHBOARD_LAYOUTS as readonly unknown[]).includes(v) ? null : choiceReason(DASHBOARD_LAYOUTS)),
+  cockpitCrop: (v) => ((COCKPIT_CROPS as readonly unknown[]).includes(v) ? null : choiceReason(COCKPIT_CROPS)),
   contextWarn: intIn(...RANGES.contextWarn),
   contextHandoff: intIn(...RANGES.contextHandoff),
   clearableMinContextPct: intIn(...RANGES.clearableMinContextPct),
   clearableMinPrompts: intIn(...RANGES.clearableMinPrompts),
   tokensDayMedian: intIn(...RANGES.tokensDayMedian),
   tokensDayP90: intIn(...RANGES.tokensDayP90),
-  focusHeading: (v) => (typeof v === "string" && v.trim() !== "" && !/[\r\n]/.test(v) ? null : "eine Zeile, nicht leer"),
+  focusHeading: (v) => (typeof v === "string" && v.trim() !== "" && !/[\r\n]/.test(v) ? null : REASON.oneLineNonEmpty),
   todayBriefing: flag,
   tasksAddHeading: oneLine,
   remindersEnabled: flag,
@@ -325,36 +355,37 @@ const CHECKS: { [K in keyof CockpitSettings]: Check } = {
   indexFile: vaultMdFile,
   lintAfterDays: intIn(...RANGES.lintAfterDays),
   dailyDir: vaultDir,
-  nextEffort: (v) => ((EFFORT_STEPS as readonly unknown[]).includes(v) ? null : `eine der Stufen ${EFFORT_STEPS.join(", ")}`),
+  nextEffort: (v) => ((EFFORT_STEPS as readonly unknown[]).includes(v) ? null : (t) => t["settings.reason.effortStep"](EFFORT_STEPS.map((step) => step === "aus" ? t["settings.nextEffort.opt.aus"] : step).join(", "))),
   radars: (v) => {
-    if (!Array.isArray(v)) return "muss eine Liste sein";
-    if (!v.every(isRadarEntry)) return "jeder Eintrag braucht Name und Pfad als Text";
-    return v.length > RADAR_SLOTS ? `höchstens ${RADAR_SLOTS} Radare` : null;
+    if (!Array.isArray(v)) return REASON.list;
+    if (!v.every(isRadarEntry)) return REASON.radarEntry;
+    return v.length > RADAR_SLOTS ? (t: Texts) => t["settings.reason.radarMax"](RADAR_SLOTS) : null;
   },
   // Beliebiger Text (Befehl oder Prompt), leer = Lint-Taste aus.
   lintCommand: text,
   hubsDir: vaultDir,
-  handoffsDir: (v) => (typeof v !== "string" ? "muss Text sein" : v.trim() === "" ? null : /[\\/]/.test(v) || v.trim() === "." || v.trim() === ".." ? "ein Ordnername ohne Schrägstrich" : null),
-  hubSuffix: (v) => (typeof v === "string" && v.endsWith(".md") ? null : "muss auf .md enden"),
-  handoffPrompt: (v) => (typeof v !== "string" || v.trim() === "" ? "darf nicht leer sein" : v.trimStart().startsWith("-") ? "darf nicht mit - beginnen" : null),
+  handoffsDir: (v) => (typeof v !== "string" ? REASON.text : v.trim() === "" ? null : /[\\/]/.test(v) || v.trim() === "." || v.trim() === ".." ? REASON.folderName : null),
+  hubSuffix: (v) => (typeof v === "string" && v.endsWith(".md") ? null : REASON.mdEnd),
+  handoffPrompt: (v) => (typeof v !== "string" || v.trim() === "" ? REASON.nonEmpty : v.trimStart().startsWith("-") ? REASON.noDash : null),
   windowsShell: text,
   hiddenProjectDirs: text,
 };
 
 const KEYS = Object.keys(CHECKS) as Array<keyof CockpitSettings>;
 
-const TEXT_KEYS: ReadonlyArray<keyof CockpitSettings> = ["projectsRoot", "soundFile", "briefingsDir", "continuePrompt", "tasksFile", "telegramEnvFile", "telegramChatId", "focusHeading", "tasksAddHeading", "remindersLists", "handoffPrefix", "lintCommand", "hubsDir", "handoffsDir", "handoffPrompt", "windowsShell", "hiddenProjectDirs"];
+const TEXT_KEYS: ReadonlyArray<keyof CockpitSettings> = ["defaultProgram", "projectsRoot", "soundFile", "briefingsDir", "tasksFile", "telegramEnvFile", "telegramChatId", "remindersLists", "handoffPrefix", "lintCommand", "hubsDir", "handoffsDir", "windowsShell", "hiddenProjectDirs"];
 
 /** Textwerte getrimmt, alles andere unverändert (nach bestandener Prüfung). */
 export function normalizeSetting<K extends keyof CockpitSettings>(key: K, value: CockpitSettings[K]): CockpitSettings[K] {
   if ((key === "briefingsDir" || key === "tasksFile" || key === "inboxDir" || key === "indexFile" || key === "dailyDir" || key === "hubsDir") && typeof value === "string") return stripSlashes(value) as CockpitSettings[K];
   // Nur am Ende gekürzt: führende Leerzeilen bleiben, damit „Zeile N“ der Meldungen mit dem Feld übereinstimmt.
-  if (key === "radars" && Array.isArray(value)) return value.map(trimRadar) as CockpitSettings[K];
+  if (key === "customCommands" && Array.isArray(value)) return (value as CustomCommand[]).map(({ name, commandLine }) => ({ name: name.trim(), commandLine: commandLine.trim() })) as CockpitSettings[K];
+  if (key === "radars" && Array.isArray(value)) return (value as RadarEntry[]).map(trimRadar) as CockpitSettings[K];
   if (key === "researchSearches" && typeof value === "string") return value.trimEnd() as CockpitSettings[K];
   return TEXT_KEYS.includes(key) && typeof value === "string" ? (value.trim() as CockpitSettings[K]) : value;
 }
 
-export function validateSetting<K extends keyof CockpitSettings>(key: K, value: unknown): string | null {
+export function validateSetting<K extends keyof CockpitSettings>(key: K, value: unknown): Reason | null {
   return CHECKS[key](value);
 }
 
@@ -371,20 +402,20 @@ export function applyDependencies(s: CockpitSettings): CockpitSettings {
 }
 
 /** Grund, warum dieser Wert bei den übrigen Einstellungen nicht geht, sonst null. */
-export function dependencyReason<K extends keyof CockpitSettings>(current: CockpitSettings, key: K, value: CockpitSettings[K]): string | null {
-  if (key === "ideDiff" && value === true && !current.ideBridge) return "braucht die IDE-Brücke";
-  if (key === "claudeExclusionSandbox" && value === true && !current.claudeExclusion) return "braucht die Sperre ausgeschlossener Dateien";
+export function dependencyReason<K extends keyof CockpitSettings>(current: CockpitSettings, key: K, value: CockpitSettings[K]): Reason | null {
+  if (key === "ideDiff" && value === true && !current.ideBridge) return REASON.needsBridge;
+  if (key === "claudeExclusionSandbox" && value === true && !current.claudeExclusion) return REASON.needsExclusion;
   if (typeof value !== "number") return null;
-  if (key === "contextWarn" && value >= current.contextHandoff) return "muss unter der Handoff-Schwelle liegen";
-  if (key === "contextHandoff" && value <= current.contextWarn) return "muss über der Warn-Schwelle liegen";
-  if (key === "tokensDayMedian" && value >= current.tokensDayP90) return "muss unter dem p90 liegen";
-  if (key === "tokensDayP90" && value <= current.tokensDayMedian) return "muss über dem Median liegen";
+  if (key === "contextWarn" && value >= current.contextHandoff) return REASON.belowHandoff;
+  if (key === "contextHandoff" && value <= current.contextWarn) return REASON.aboveWarn;
+  if (key === "tokensDayMedian" && value >= current.tokensDayP90) return REASON.belowP90;
+  if (key === "tokensDayP90" && value <= current.tokensDayMedian) return REASON.aboveMedian;
   return null;
 }
 
 /** Vorgaben als neues Objekt, die Radar-Liste nicht mit DEFAULT_SETTINGS geteilt. */
 function freshDefaults(): CockpitSettings {
-  return { ...DEFAULT_SETTINGS, radars: [] };
+  return { ...DEFAULT_SETTINGS, customCommands: [], radars: [] };
 }
 
 export function parseSettings(raw: unknown): SettingsParse {
@@ -396,6 +427,8 @@ export function parseSettings(raw: unknown): SettingsParse {
   const settings: Record<string, unknown> = { ...freshDefaults() };
   const invalid: string[] = [];
   settings.radars = [];
+  // 0.4.2 war nur deutsch: alte Einstellungsobjekte ohne Sprache behalten Deutsch.
+  settings.language = "de";
   for (const key of KEYS) {
     if (!(key in obj) || obj[key] === undefined) continue;
     if (key === "radars") {
@@ -410,7 +443,9 @@ export function parseSettings(raw: unknown): SettingsParse {
     if (range && typeof value === "number" && (Number.isInteger(value) || (DECIMAL_KEYS.includes(key) && Number.isFinite(value)))) {
       settings[key] = Math.min(range[1], Math.max(range[0], value));
     } else if (validateSetting(key, obj[key]) === null) settings[key] = normalizeSetting(key, obj[key] as never);
-    else invalid.push(key);
+    else {
+      invalid.push(key);
+    }
   }
   return { settings: applyDependencies(settings as unknown as CockpitSettings), invalid };
 }
@@ -449,6 +484,6 @@ export function parseNumberInput(text: string): number {
 }
 
 /** Text unter dem Feld bei ungültiger Eingabe: Grund plus der Wert, der weiter gilt. */
-export function invalidMessage(reason: string, current: unknown): string {
-  return `${reason} (gilt weiter: ${String(current)})`;
+export function invalidMessage(reason: Reason, current: unknown, t: Texts): string {
+  return t["settings.reason.invalid"](reason(t), String(current));
 }

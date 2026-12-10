@@ -53,7 +53,7 @@ describe("Abend 11: Verdrahtung", () => {
   it("Sitzung frisch starten: Command vorhanden, nur für Claude-Sitzungen", () => {
     const main = src("src/main.ts");
     expect(main).toMatch(/id:\s*"restart-fresh"/);
-    expect(main).toMatch(/Nur für Claude-Sitzungen/);
+    expect(main).toMatch(/id:\s*"restart-fresh"[\s\S]*?checkCallback: \(checking\)[\s\S]*?if \(!id \|\| !isClaudeLike\(store\.get\(id\)\?\.kind\)\) return false/);
   });
 
   it("Limit-Platz: jeder Fehlweg in planFor gibt ihn frei, der Erfolgsweg reicht ihn an die View weiter", () => {

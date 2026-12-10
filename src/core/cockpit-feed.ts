@@ -23,6 +23,7 @@ export interface FeedUnset { projects: boolean; briefings: boolean; inbox: boole
  * null heißt jeweils „noch nicht gelesen oder nicht lesbar“; die Fläche zeigt dann grau statt eines Werts.
  */
 export interface CockpitFeed {
+  claudeControls?: boolean;
   /** Je laufende Cockpit-Sitzung, Rohdaten fürs Sitzungsradar. */
   sessions: RadarInput[];
   /** Jüngste Sitzung aus RecentSessions mit ihrer Sitzungsdatei (null: keine Datei für ihre Claude-ID). */

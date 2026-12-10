@@ -1,3 +1,6 @@
+import { texts, type Reason } from "../core/i18n";
+import type { Texts } from "../core/texts/en";
+import { type DialogLanguage, dialogTexts } from "./dialog-language";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, type KeyBinding, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { type App, Modal, Notice } from "obsidian";
@@ -15,7 +18,7 @@ import { type LoadResult, loadFile, saveFile } from "./file-viewer-fs";
 // Datei-Viewer (Abend 27): Fenster über Obsidian mit Rohtext-Editor (CodeMirror 6 aus Obsidian). Cmd+S speichert atomar,
 // Esc oder X schließt. Geschrieben wird nur genau der geöffnete Pfad. Seit Abend 32 mit Syntaxfarben und Vorschlägen (code-editor.ts).
 
-export interface FileViewerOptions {
+export interface FileViewerOptions extends DialogLanguage {
   maxMb: number;
   /** Vorschläge beim Tippen (Einstellung fileViewerAutocomplete), gelesen beim Öffnen. */
   autocomplete: boolean;
@@ -88,40 +91,59 @@ const ZOOM_HINT_MS = 1500;
 /** Die acht Griffe zum Größe ändern: Kanten und Ecken. */
 const EDGES: readonly Edge[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
 
-const mb = (bytes: number): string => (bytes / 1024 / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 });
+const locale = (t: Texts): string => t === texts("de") ? "de-DE" : "en-US";
+const mb = (bytes: number, t: Texts): string => (bytes / 1024 / 1024).toLocaleString(locale(t), { maximumFractionDigits: 1 });
 
 /** Rückfrage mit eigenen Knöpfen; der erste ist der hervorgehobene. */
 export class ChoiceModal extends Modal {
-  private readonly message: string;
-  private readonly choices: Array<{ label: string; warning?: boolean; action: () => void }>;
+  private readonly titleText: Reason;
+  private readonly message: Reason;
+  private readonly choices: Array<{ label: Reason; warning?: boolean; action: () => void }>;
+  private readonly language: DialogLanguage;
+  private stopWatching?: () => void;
 
-  constructor(app: App, title: string, message: string, choices: Array<{ label: string; warning?: boolean; action: () => void }>) {
+  constructor(app: App, title: Reason, message: Reason, choices: Array<{ label: Reason; warning?: boolean; action: () => void }>, language: DialogLanguage = {}) {
     super(app);
-    this.setTitle(title);
+    this.titleText = title;
     this.message = message;
     this.choices = choices;
+    this.language = language;
   }
 
   onOpen(): void {
-    // Umbrüche im Text bleiben stehen (pre-line), etwa eine Lücke je Zeile in der Rückfrage vor /clear (Nachtrag 43j).
-    this.contentEl.createEl("p", { text: this.message, cls: `${CSS_PREFIX}choice-message` });
+    // Umbrüche im Text bleiben stehen (pre-line), etwa eine Lücke je Zeile vor /clear.
+    const message = this.contentEl.createEl("p", { cls: `${CSS_PREFIX}choice-message` });
     const row = this.contentEl.createDiv({ cls: "modal-button-container" });
-    this.choices.forEach((choice, i) => {
-      const button = row.createEl("button", { text: choice.label, cls: choice.warning ? "mod-warning" : i === 0 ? "mod-cta" : "" });
+    const buttons = this.choices.map((choice, i) => {
+      const button = row.createEl("button", { cls: choice.warning ? "mod-warning" : i === 0 ? "mod-cta" : "" });
       button.addEventListener("click", () => {
         this.close();
         choice.action();
       });
-      if (i === 0) button.focus();
+      return button;
     });
+    const refresh = (): void => {
+      const t = dialogTexts(this.language);
+      this.setTitle(this.titleText(t));
+      message.setText(this.message(t));
+      buttons.forEach((b, i) => b.setText(this.choices[i].label(t)));
+    };
+    refresh();
+    this.stopWatching = this.language.onTextChange?.(refresh);
+    buttons[0]?.focus();
   }
 
   onClose(): void {
+    this.stopWatching?.();
     this.contentEl.empty();
   }
 }
 
 export class FileViewerModal extends Modal {
+  private stopWatching?: () => void;
+  private refreshHint?: () => void;
+  private refreshAction?: () => void;
+  private get t() { return dialogTexts(this.options); }
   private readonly target: LinkTarget;
   private readonly options: FileViewerOptions;
   private view: EditorView | null = null;
@@ -178,6 +200,11 @@ export class FileViewerModal extends Modal {
       if (color) this.modalEl.style.setProperty(`--${CSS_PREFIX}md-${part}`, color);
     }
     this.updateTitle();
+    this.stopWatching = this.options.onTextChange?.(() => {
+      this.updateTitle();
+      this.refreshHint?.();
+      this.refreshAction?.();
+    });
     // ASSUMPTION: Die Anzeige hängt direkt hinter titleEl in dieselbe Kopfzeile (modal-header), weil setTitle nur titleEl leert. Der Schließen-Knopf (modal-header-button) hängt am modalEl, nicht in der Kopfzeile (gemessen 23.10.2026).
     this.zoomEl = createDiv({ cls: `${CSS_PREFIX}file-viewer-zoom` });
     this.titleEl.parentElement?.addClass(`${CSS_PREFIX}file-viewer-header`);
@@ -206,14 +233,16 @@ export class FileViewerModal extends Modal {
       super.close();
       return;
     }
-    this.ask("Ungespeicherte Änderungen", "Die Datei hat ungespeicherte Änderungen.", [
-      { label: "Speichern", action: () => void this.save(false).then((saved) => saved && this.close()) },
-      { label: "Verwerfen", warning: true, action: () => { this.discard = true; this.close(); } },
-      { label: "Weiter bearbeiten", action: () => this.view?.focus() },
+    this.ask(t => t["dialog.unsavedTitle"], t => t["dialog.unsavedMessage"], [
+      { label: t => t["dialog.save"], action: () => void this.save(false).then((saved) => saved && this.close()) },
+      { label: t => t["dialog.discard"], warning: true, action: () => { this.discard = true; this.close(); } },
+      { label: t => t["dialog.edit"], action: () => this.view?.focus() },
     ]);
   }
 
   onClose(): void {
+    this.stopWatching?.();
+    this.refreshHint = this.refreshAction = undefined;
     this.modalEl.removeEventListener("wheel", this.onWheel);
     window.removeEventListener("resize", this.onWindowResize);
     for (const cleanup of this.frameCleanups) cleanup();
@@ -244,8 +273,8 @@ export class FileViewerModal extends Modal {
       return;
     }
     if (result.kind !== "text") {
-      this.contentEl.createDiv({ cls: `${CSS_PREFIX}file-viewer-hint`, text: hintFor(result, this.options.maxMb, this.options.imageMaxMb) });
-      if (result.kind !== "error") this.actionsRow(this.contentEl);
+      this.hint(t => hintFor(result, this.options.maxMb, this.options.imageMaxMb, t));
+      if (result.kind !== "error" && result.kind !== "notFile") this.actionsRow(this.contentEl);
       return;
     }
     this.mtimeMs = result.mtimeMs;
@@ -302,7 +331,7 @@ export class FileViewerModal extends Modal {
       if (!this.imageUrl) return;
       this.imageEl = null;
       this.contentEl.empty();
-      this.contentEl.createDiv({ cls: `${CSS_PREFIX}file-viewer-hint`, text: "Bild nicht lesbar." });
+      this.hint(t => t["dialog.unreadableImage"]);
       this.actionsRow(this.contentEl);
     };
     img.src = url;
@@ -481,28 +510,28 @@ export class FileViewerModal extends Modal {
       // sliceDoc nimmt den Zeilentrenner der Datei (lineSeparator), toString immer \n.
       const result = await saveFile(this.target.path, view.state.sliceDoc(), this.mtimeMs, force);
       if (result.status === "changed") {
-        this.ask("Datei wurde geändert", "Die Datei hat sich seit dem Öffnen geändert, etwa weil Claude sie bearbeitet hat. Deine Fassung überschreibt diese Änderung.", [
-          { label: "Abbrechen", action: () => this.view?.focus() },
-          { label: "Überschreiben", warning: true, action: () => void this.save(true) },
+        this.ask(t => t["dialog.changedTitle"], t => t["dialog.changedMessage"], [
+          { label: t => t["dialog.cancel"], action: () => this.view?.focus() },
+          { label: t => t["dialog.overwrite"], warning: true, action: () => void this.save(true) },
         ]);
         return false;
       }
       this.mtimeMs = result.mtimeMs;
       this.dirty = false;
       this.updateTitle();
-      new Notice("Gespeichert");
+      new Notice(this.t["dialog.saved"]);
       return true;
     } catch (e) {
-      new Notice(`Speichern fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`);
+      new Notice(this.t["dialog.saveError"](e instanceof Error ? e.message : String(e)));
       return false;
     } finally {
       this.saving = false;
     }
   }
 
-  private ask(title: string, message: string, choices: Array<{ label: string; warning?: boolean; action: () => void }>): void {
+  private ask(title: Reason, message: Reason, choices: Array<{ label: Reason; warning?: boolean; action: () => void }>): void {
     this.asking = true;
-    const modal = new ChoiceModal(this.app, title, message, choices.map((c) => ({ ...c, action: () => { this.asking = false; c.action(); } })));
+    const modal = new ChoiceModal(this.app, title, message, choices.map((c) => ({ ...c, action: () => { this.asking = false; c.action(); } })), this.options);
     const closeChoice = modal.onClose.bind(modal);
     // Mit Esc weggeklickt: keine Wahl, zurück in den Editor.
     modal.onClose = () => {
@@ -515,32 +544,42 @@ export class FileViewerModal extends Modal {
     modal.open();
   }
 
+  private hint(label: Reason): void {
+    const hint = this.contentEl.createDiv({ cls: `${CSS_PREFIX}file-viewer-hint` });
+    this.refreshHint = () => hint.setText(label(this.t));
+    this.refreshHint();
+  }
+
   private actionsRow(parent: HTMLElement): void {
     const row = parent.createDiv({ cls: `${CSS_PREFIX}file-viewer-actions` });
-    const button = row.createEl("button", { text: "Mit Standardprogramm öffnen" });
+    const button = row.createEl("button");
+    this.refreshAction = () => button.setText(this.t["dialog.openDefault"]);
+    this.refreshAction();
     button.addEventListener("click", () => {
-      void openWithDefaultApp(this.target.path).then((msg) => {
-        if (msg !== null) new Notice(`Öffnen fehlgeschlagen: ${msg}`);
+      void openWithDefaultApp(this.target.path, this.options).then((msg) => {
+        if (msg !== null) new Notice(this.t["dialog.openError"](msg));
       });
     });
   }
 
   private updateTitle(): void {
-    const info = this.image ? ` — ${imageInfo(this.image.natural.width, this.image.natural.height, this.imageBytes, this.imageSvg)}` : "";
+    const info = this.image ? ` — ${imageInfo(this.image.natural.width, this.image.natural.height, this.imageBytes, this.imageSvg, locale(this.t))}` : "";
     this.setTitle(`${this.dirty ? "● " : ""}${shortPath(this.target.path, this.options.home, hostPlatform())}${info}`);
   }
 }
 
-function hintFor(result: Exclude<LoadResult, { kind: "text" | "image" }>, maxMb: number, imageMaxMb: number): string {
+function hintFor(result: Exclude<LoadResult, { kind: "text" | "image" }>, maxMb: number, imageMaxMb: number, t: Texts): string {
   switch (result.kind) {
     case "tooLarge":
-      if (result.image) return `Das Bild ist ${mb(result.size)} MB groß, die Höchstgröße für Bilder liegt bei ${imageMaxMb} MB (Einstellung „Datei-Viewer: Höchstgröße Bilder (MB)“).`;
-      return `Die Datei ist ${mb(result.size)} MB groß, die Höchstgröße liegt bei ${maxMb} MB (Einstellung „Datei-Viewer: Höchstgröße (MB)“).`;
+      if (result.image) return t["dialog.imageTooLarge"](mb(result.size, t), imageMaxMb);
+      return t["dialog.fileTooLarge"](mb(result.size, t), maxMb);
     case "binary":
-      return "Binärdatei, keine Anzeige im Fenster.";
+      return t["dialog.binaryHint"];
     case "notUtf8":
-      return "Kein gültiges UTF-8, keine Anzeige: Speichern würde die Datei verändern.";
+      return t["dialog.utf8Hint"];
+    case "notFile":
+      return t["dialog.fileError"](t["dialog.notFile"]);
     case "error":
-      return `Datei nicht lesbar: ${result.message}`;
+      return t["dialog.fileError"](result.message);
   }
 }

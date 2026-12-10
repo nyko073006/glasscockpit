@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { asError } from "../core/as-error";
 import { parseGitStatus } from "../core/git-status";
-import { evaluateHandoffCheck, handoffPathCandidates, type GitClean, type HandoffCheck } from "../core/handoff-check";
+import { evaluateHandoffCheck, handoffPathCandidates, type GitClean, type HandoffCheckInput, type HandoffCheck } from "../core/handoff-check";
 import { isoDay } from "../core/handoffs";
 import type { CurrentHandoff } from "../core/transcript-poll";
 import { runGitStatus } from "./repo-status";
@@ -42,14 +42,19 @@ async function dateiMtime(pfad: string): Promise<number | null> {
 
 /** Liest Handoff-Datei, Daily Note von heute (lokaler Tag) und Git und bewertet. Lehnt nie ab. */
 export async function readHandoffCheck(d: HandoffCheckDeps): Promise<HandoffCheck> {
+  const input = await readHandoffInput(d);
+  return { ...evaluateHandoffCheck(input), input };
+}
+
+async function readHandoffInput(d: HandoffCheckDeps): Promise<HandoffCheckInput> {
   const mtime = d.mtime ?? dateiMtime;
   const git = d.git ?? ((dir, env) => gitClean(dir, env));
   const block = d.current !== null && d.current.claudeId === d.claudeId ? d.current.block : null;
   // Ohne gültigen Block ist die Lampe grau: weder Dateizeiten noch Git lesen.
   if (block === null) {
-    return evaluateHandoffCheck({
+    return {
       hasBlock: false, handoffPath: null, startedAtMs: null, handoffMtimeMs: null, dailyUnset: false, dailyMtimeMs: null, git: "clean",
-    });
+    };
   }
   const kandidaten = handoffPathCandidates(block, d.prefix, d.home, d.vaultBase, d.cwd);
   const dailyUnset = d.dailyDir.trim() === "" || d.vaultBase === null;
@@ -83,7 +88,7 @@ export async function readHandoffCheck(d: HandoffCheckDeps): Promise<HandoffChec
     sicher(dailyPath),
     gitSicher(),
   ]);
-  return evaluateHandoffCheck({
+  return {
     hasBlock: true, handoffPath: handoff.pfad, startedAtMs: d.current?.startedAtMs ?? null, handoffMtimeMs: handoff.mtime, dailyUnset, dailyMtimeMs, git: gitStand,
-  });
+  };
 }

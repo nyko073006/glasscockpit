@@ -87,6 +87,9 @@ function lauf(
   stdin: string,
   opts: {
     now?: number;
+    quota?: Record<string, unknown>;
+    provider?: string;
+    anderesProfil?: boolean;
     tokens?: string | object | null;
     homeBlockiert?: boolean;
     thresholds?: string | object | null;
@@ -115,6 +118,12 @@ function lauf(
   if (th !== undefined && th !== null) {
     writeFileSync(join(dir, "thresholds.json"), typeof th === "string" ? th : JSON.stringify(th));
   }
+  if (opts.quota) {
+    const cache = join(home, ".claude", "cockpit", "fable");
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(join(cache, UUID + ".json"), JSON.stringify(opts.quota));
+    writeFileSync(join(cache, UUID + ".attempt"), String(opts.now ?? NOW) + "\n");
+  }
   const sessions = join(dir, "sessions");
   if (opts.sitzungen) {
     mkdirSync(sessions, { recursive: true });
@@ -132,10 +141,12 @@ function lauf(
     env: {
       PATH: opts.pfadVorn ? `${opts.pfadVorn}:${process.env.PATH}` : process.env.PATH,
       HOME: home,
+      CLAUDE_CODE_USE_BEDROCK: opts.provider ?? (opts.quota ? "" : "1"),
       TZ: "Europe/Berlin",
       LANG: "de_DE.UTF-8",
       COCKPIT_NOW: String(opts.now ?? NOW),
       COCKPIT_DIR: dir,
+      ...(opts.anderesProfil ? { CLAUDE_CONFIG_DIR: join(home, "anderes-profil") } : {}),
     },
   });
   if (opts.sitzungenGesperrt) chmodSync(sessions, 0o755);
@@ -528,7 +539,7 @@ describe("Statuszeile: Schnappschuss-Block und Laufzeit", () => {
     const r = spawnSync("bash", [SKRIPT], {
       input: e,
       encoding: "utf8",
-      env: { PATH: process.env.PATH, HOME: home, TZ: "Europe/Berlin", COCKPIT_NOW: String(NOW), COCKPIT_DIR: dir },
+      env: { CLAUDE_CODE_USE_BEDROCK: "1", PATH: process.env.PATH, HOME: home, TZ: "Europe/Berlin", COCKPIT_NOW: String(NOW), COCKPIT_DIR: dir },
     });
     chmodSync(cockpit, 0o755);
     expect(r.stdout).toBe(gut.out);
@@ -556,7 +567,7 @@ describe("Statuszeile: Schnappschuss-Block und Laufzeit", () => {
       spawnSync("bash", [SKRIPT], {
         input: stdin,
         encoding: "utf8",
-        env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, TZ: "Europe/Berlin", COCKPIT_NOW: String(now), COCKPIT_DIR: dir },
+        env: { CLAUDE_CODE_USE_BEDROCK: "1", PATH: `${bin}:${process.env.PATH}`, HOME: home, TZ: "Europe/Berlin", COCKPIT_NOW: String(now), COCKPIT_DIR: dir },
       });
       return readFileSync(log, "utf8").trim().split("\n").length;
     };
@@ -591,7 +602,7 @@ describe("Statuszeile: Vorgaben", () => {
     const r = spawnSync("bash", [SKRIPT], {
       input: eingabe({ limits: { five: { pct: 10, resets: jetzt + 3600 + 5 * 60 + 30 } } }),
       encoding: "utf8",
-      env: { PATH: process.env.PATH, HOME: home, TZ: "Europe/Berlin" },
+      env: { CLAUDE_CODE_USE_BEDROCK: "1", PATH: process.env.PATH, HOME: home, TZ: "Europe/Berlin" },
     });
     // eslint-disable-next-line no-control-regex
     expect(r.stdout.replace(/\u001b\[[0-9;]*m/g, "")).toBe("Opus 5.5 │ 82k (41%) │ 5h 10% · noch 1:05 │ heute 7k");
@@ -602,6 +613,57 @@ describe("Statuszeile: Vorgaben", () => {
     for (const v of ["TEMPO_MARGIN=10", "FIVE_HOUR_WARN=90", "CTX_WARN=150000", "CTX_HANDOFF=175000", "PCT_YELLOW=70", "PCT_RED=90", "WINDOW_SLACK=600", "WINDOW_LEN_5H=18000", "WINDOW_LEN_MAX=604800", "DROP_MIN=2", "OBS_SLACK=60"]) {
       expect(s).toContain(v);
     }
+  });
+});
+
+// Windows: Die Statuszeile ist ein macOS-Bash-Skript.
+describe.skipIf(ON_WINDOWS)("5h und Fable je Konto", () => {
+  const five = { used_percentage: 23, resets_at: NOW + 7800 };
+  const fable = { used_percentage: 94, resets_at: NOW + 151200 };
+  const input = eingabe({ sessionId: UUID, limits: { week: woche(98, 80) } });
+  it.each([[true, false], [false, true], [true, true], [false, false]])("5h %s, Fable %s", (h, f) => {
+    const quota = { observed_at: NOW, five_hour: h ? five : null, fable: f ? fable : null };
+    const [first, week] = lauf(input, { quota }).zeilen;
+    const base = lauf(input).zeilen[0];
+    expect(first).toBe(base + (h ? " │ 5h 23% · noch 2:10" : "") + (f ? " │ Fable 94% · noch 1d 18h" : ""));
+    expect(week).toContain("98%");
+  });
+  it("ein jüngerer Abruf aktualisiert 5h und Warnung, eine jüngere Sitzung gewinnt", () => {
+    const stdin = eingabe({ sessionId: UUID, api: 2000, limits: { five: fuenf(12), week: woche(10, 50) } });
+    const quota = { observed_at: NOW - 1, five_hour: { used_percentage: 96, resets_at: fuenf(12).resets }, fable };
+    const alt = { [UUID + ".json"]: vorher(2000, NOW - 1800) };
+    const neu = { [UUID + ".json"]: vorher(2000, NOW) };
+    expect(lauf(stdin, { quota, sitzungen: alt }).plain).toContain("5h 96%");
+    expect(lauf(stdin, { quota, sitzungen: alt }).plain).toContain("5h fast voll");
+    expect(lauf(stdin, { quota, sitzungen: neu }).plain).toContain("5h 12%");
+  });
+  it("bewahrt den nach dem Zusatzabruf beobachteten 5h-Stand eines anderen Tabs", () => {
+    const quota = { observed_at: NOW - 200, five_hour: null, fable };
+    const fromTab = (observed_at: number) => ({ rate_limits: { five_hour: { ...five, used_percentage: 96, observed_at } } });
+    expect(lauf(input, { quota, usage: fromTab(NOW) }).plain).toContain("5h fast voll");
+    expect(lauf(input, { quota, usage: fromTab(NOW - 580) }).plain).not.toContain("5h");
+  });
+  it("ein anderes Kontoprofil übernimmt kein fremdes 5h und überschreibt dessen Datei nicht", () => {
+    const usage = { rate_limits: { five_hour: five } };
+    const r = lauf(input, { anderesProfil: true, usage });
+    expect(r.plain).not.toContain("5h");
+    expect(datei(r)).toEqual(usage);
+    expect(existsSync(join(r.home, "anderes-profil", "cockpit", "usage.json"))).toBe(true);
+  });
+  it("0 %, Frischegrenze, Reset und Anbieterwechsel", () => {
+    const quota = { observed_at: NOW - 599, fable: { ...fable, used_percentage: 0 } };
+    expect(lauf(input, { quota }).plain).toContain("Fable 0%");
+    expect(lauf(input, { quota: { ...quota, observed_at: NOW - 600 } }).plain).not.toContain("Fable");
+    expect(lauf(input, { quota: { ...quota, fable: { ...fable, resets_at: NOW } } }).plain).not.toContain("Fable");
+    expect(lauf(input, { quota, provider: "1" }).plain).not.toContain("Fable");
+  });
+  it("ausdrücklich fehlendes 5h verdrängt den Altstand der Datei, das aktive Sitzungsfenster hat Vorrang", () => {
+    const usage = { rate_limits: { five_hour: five } };
+    const quota = { observed_at: NOW - 1, five_hour: null, fable };
+    expect(lauf(input, { usage, quota }).plain).not.toContain("5h");
+    expect(lauf(input, { usage, quota: { observed_at: NOW, fable } }).plain).toContain("5h 23%");
+    expect(lauf(eingabe({ sessionId: UUID, limits: { five: fuenf(95), week: woche(12, 80) } }), { quota }).plain)
+      .toContain("5h fast voll");
   });
 });
 
@@ -621,7 +683,7 @@ describe("deploy:statusline", () => {
     expect(r.status, r.stderr).toBe(0);
     expect(readFileSync(ziel, "utf8")).toBe(readFileSync(SKRIPT, "utf8"));
     expect(statSync(ziel).mode & 0o777).toBe(0o755);
-    expect(readdirSync(join(ziel, ".."))).toEqual(["statusline-command.sh"]);
+    expect(readdirSync(join(ziel, "..")).sort()).toEqual(["fable-usage.mjs", "statusline-command.sh"]);
   });
 });
 
@@ -733,7 +795,7 @@ describe.skipIf(ON_WINDOWS)("Statuszeile: Sitzungsdatei (Abend 18)", () => {
     const r = spawnSync("bash", [SKRIPT], {
       input: E(),
       encoding: "utf8",
-      env: { PATH: process.env.PATH, HOME: temp(), TZ: "Europe/Berlin", LANG: "de_DE.UTF-8", COCKPIT_NOW: String(NOW), COCKPIT_DIR: dir },
+      env: { CLAUDE_CODE_USE_BEDROCK: "1", PATH: process.env.PATH, HOME: temp(), TZ: "Europe/Berlin", LANG: "de_DE.UTF-8", COCKPIT_NOW: String(NOW), COCKPIT_DIR: dir },
     });
     expect(r.stdout).toBe(gut.out);
     expect(r.status).toBe(0);
@@ -763,7 +825,7 @@ describe.skipIf(ON_WINDOWS)("Statuszeile: Sitzungsdatei (Abend 18)", () => {
     const r2 = spawnSync("bash", [SKRIPT], {
       input: E({ kontext: 99_000 }),
       encoding: "utf8",
-      env: { PATH: process.env.PATH, HOME: temp(), TZ: "Europe/Berlin", COCKPIT_NOW: String(NOW + 5), COCKPIT_DIR: r.dir },
+      env: { CLAUDE_CODE_USE_BEDROCK: "1", PATH: process.env.PATH, HOME: temp(), TZ: "Europe/Berlin", COCKPIT_NOW: String(NOW + 5), COCKPIT_DIR: r.dir },
     });
     expect(r2.status).toBe(0);
     expect(readdirSync(sdir(r))).toEqual([`${UUID}.json`]);
@@ -778,7 +840,7 @@ describe.skipIf(ON_WINDOWS)("Statuszeile: Sitzungsdatei (Abend 18)", () => {
     spawnSync("bash", [SKRIPT], {
       input: eingabe({ sessionId: andere }),
       encoding: "utf8",
-      env: { PATH: process.env.PATH, HOME: temp(), COCKPIT_NOW: String(NOW), COCKPIT_DIR: r.dir },
+      env: { CLAUDE_CODE_USE_BEDROCK: "1", PATH: process.env.PATH, HOME: temp(), COCKPIT_NOW: String(NOW), COCKPIT_DIR: r.dir },
     });
     expect(readdirSync(sdir(r)).sort()).toEqual([`${UUID}.json`, `${andere}.json`].sort());
   });

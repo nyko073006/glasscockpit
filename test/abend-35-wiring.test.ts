@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
 
@@ -42,7 +43,7 @@ describe("Abend 35: Klick auf /clear verkabelt", () => {
 
   it("enabled liest die Einstellung frisch, verlangt eine Sitzung und schließt Shell aus", () => {
     // Alles innerhalb der Funktion, nicht beim Anlegen des Providers gelesen.
-    expect(block).toMatch(/enabled: \(\) => \{[\s\S]*?return this\.deps\.settings\(\)\.clearLink && kind !== undefined && kind !== "shell";\s*\}/);
+    expect(block).toMatch(/enabled: \(\) => \{[\s\S]*?return this\.deps\.settings\(\)\.clearLink && isClaudeLike\(kind\);\s*\}/);
     expect(block).toMatch(/const kind = this\.sessionId \? this\.deps\.record\(this\.sessionId\)\?\.kind : undefined;/);
     expect(block).toMatch(/hasSelection: \(\) => pane\.hasSelection\(\)/);
     expect(block).toMatch(/row: \(y\) => pane\.bufferRow\(y\)/);
@@ -61,7 +62,7 @@ describe("Abend 35: Klick auf /clear verkabelt", () => {
   });
 
   it("Einstellungsseite: Schalter im Abschnitt Terminal, direkt unter fileLinksClaudeDirs", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const field = '"clearLink", "/clear per Klick einfügen"';
     const at = tab.indexOf(field);
     expect(at).toBeGreaterThan(tab.indexOf('"fileLinksClaudeDirs", "Relative Pfade auch in Claudes Ordnern suchen"'));

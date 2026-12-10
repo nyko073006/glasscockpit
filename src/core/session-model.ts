@@ -1,11 +1,36 @@
+import { tabTitle } from "./claude-launch";
+import { type Reason, texts } from "./i18n";
+import type { Texts } from "./texts/en";
 import { RECENT_SKILLS_MAX, SESSION_NAME_MAX, TODAY_DONE_MAX } from "./constants";
 import { DEFAULT_SETTINGS, parseSettings, type CockpitSettings } from "./settings";
 
-export type SessionKind = "claude" | "agent" | "shell";
+import { validCustomCommand } from "./programs";
+
+const KINDS = ["claude", "agent", "shell", "codex", "command"] as const;
+export type SessionKind = (typeof KINDS)[number];
+
+export function isClaudeLike(kind: SessionKind | null | undefined): boolean {
+  return kind === "claude" || kind === "agent";
+}
+
+export function hasSignals(kind: SessionKind | null | undefined): boolean {
+  return isClaudeLike(kind) || kind === "codex";
+}
+
+export function canResume(kind: SessionKind): boolean {
+  return isClaudeLike(kind) || kind === "codex";
+}
+
+export function appearsInRadar(kind: SessionKind): boolean {
+  return hasSignals(kind) || kind === "command";
+}
 export interface SessionRecord {
   id: string; name: string; kind: SessionKind; agentName?: string; cwd: string; createdAt: string; // ISO
   /** UUID der Claude-Unterhaltung; fehlt sie (Bestand), gilt id. Siehe claudeIdOf. */
   claudeSessionId?: string;
+  codexSessionId?: string;
+  commandName?: string;
+  commandLine?: string;
 }
 export const SCHEMA_VERSION = 1;
 
@@ -20,6 +45,14 @@ export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID
 export function claudeIdOf(record: SessionRecord): string {
   return isUuid(record.claudeSessionId) ? record.claudeSessionId : record.id;
 }
+export function sessionTabTitle(record: SessionRecord): string {
+  switch (record.kind) {
+    case "codex": return `codex · ${record.name}`;
+    case "command": return `${record.commandName} · ${record.name}`;
+    default: return tabTitle(record.name, isClaudeLike(record.kind) ? claudeIdOf(record) : record.id);
+  }
+}
+
 /** Bereich der Cockpit-Ansicht (Abend 19e): Hauptbereich (auch ein ausgelöstes Fenster), linke oder rechte Seitenleiste. */
 export type DashboardArea = "main" | "left" | "right";
 /** dashboardAtUnload (Abend 19e): null = beim Entladen war keine Cockpit-Ansicht offen. */
@@ -46,18 +79,17 @@ export function emptyData(): CockpitData {
   return { schemaVersion: 1, sessions: [], settings: { ...DEFAULT_SETTINGS }, recentSkills: [], openAtUnload: [], dashboardAtUnload: null, briefingDone: null, remindersDone: null, tasksDone: null };
 }
 
-export interface ParseResult { data: CockpitData; reason: string | null }
-
-const KINDS: readonly string[] = ["claude", "agent", "shell"];
+export interface ParseResult { data: CockpitData; reason: Reason | null }
 
 const isText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 
 function validRecord(v: unknown): v is SessionRecord {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
   const r = v as Record<string, unknown>;
-  return isText(r.id) && isText(r.name) && typeof r.kind === "string" && KINDS.includes(r.kind)
+  return isText(r.id) && isText(r.name) && typeof r.kind === "string" && (KINDS as readonly string[]).includes(r.kind)
     && isText(r.cwd) && typeof r.createdAt === "string"
-    && (r.agentName === undefined || typeof r.agentName === "string");
+    && (r.agentName === undefined || typeof r.agentName === "string")
+    && (r.kind !== "command" || validCustomCommand({ name: r.commandName, commandLine: r.commandLine }));
 }
 
 /** Zuletzt benutzte Skills: kein Array ergibt [], Nicht-Strings und Dopplungen fallen raus, höchstens RECENT_SKILLS_MAX. Nie ein Grund für die Kaputt-Notice. */
@@ -124,16 +156,16 @@ function parseRemindersDone(v: unknown): RemindersDone | null {
 export function parseData(raw: unknown): ParseResult {
   if (raw === undefined || raw === null) return { data: emptyData(), reason: null };
   if (typeof raw !== "object" || Array.isArray(raw)) {
-    return { data: emptyData(), reason: "data.json ist kein Objekt" };
+    return { data: emptyData(), reason: (t) => t["main.dataObject"] };
   }
   const obj = raw as Record<string, unknown>;
   if (obj.schemaVersion !== SCHEMA_VERSION) {
-    return { data: emptyData(), reason: `unbekannte schemaVersion ${String(obj.schemaVersion)}` };
+    return { data: emptyData(), reason: (t) => t["main.dataSchema"](String(obj.schemaVersion)) };
   }
-  const reasons: string[] = [];
+  const reasons: Reason[] = [];
   const sessions: SessionRecord[] = [];
   if (!Array.isArray(obj.sessions)) {
-    reasons.push("sessions fehlt oder ist keine Liste");
+    reasons.push((t) => t["main.dataSessions"]);
   } else {
     const seen = new Set<string>();
     let dropped = 0;
@@ -141,39 +173,46 @@ export function parseData(raw: unknown): ParseResult {
       if (!validRecord(entry) || seen.has(entry.id)) { dropped++; continue; }
       seen.add(entry.id);
       // Ungültige claudeSessionId fällt weg (die Cockpit-id gilt), nie ein Grund für die Kaputt-Notice.
-      const { claudeSessionId, ...rest } = entry;
-      sessions.push(isUuid(claudeSessionId) ? entry : rest);
+      const { claudeSessionId, codexSessionId, ...rest } = entry;
+      sessions.push({
+        ...rest,
+        ...(isClaudeLike(entry.kind) && isUuid(claudeSessionId) ? { claudeSessionId } : {}),
+        ...(entry.kind === "codex" && isUuid(codexSessionId) ? { codexSessionId } : {}),
+      });
     }
-    if (dropped > 0) reasons.push(`${dropped} ungültige Einträge verworfen`);
+    if (dropped > 0) reasons.push((t) => t["main.dataDropped"](dropped));
   }
   const { settings, invalid } = parseSettings(obj.settings);
-  if (invalid.length > 0) reasons.push(`Einstellungen auf Vorgabe zurückgesetzt: ${invalid.join(", ")}`);
+  if (invalid.length > 0) reasons.push((t) => t["main.dataSettings"](invalid.join(", ")));
   return {
     data: { schemaVersion: 1, sessions, settings, recentSkills: parseRecents(obj.recentSkills), openAtUnload: parseIdList(obj.openAtUnload), dashboardAtUnload: parseDashboardMemo(obj.dashboardAtUnload), briefingDone: parseBriefingDone(obj.briefingDone), remindersDone: parseRemindersDone(obj.remindersDone), tasksDone: parseTasksDone(obj.tasksDone) },
-    reason: reasons.length > 0 ? reasons.join("; ") : null,
+    reason: reasons.length > 0 ? (t) => reasons.map((reason) => reason(t)).join("; ") : null,
   };
 }
 
 export type Change = { ok: true; sessions: SessionRecord[] } | { ok: false; reason: string };
 
-export function addSession(sessions: readonly SessionRecord[], record: SessionRecord): Change {
-  if (sessions.some((s) => s.id === record.id)) return { ok: false, reason: "Sitzung gibt es schon" };
+export function addSession(sessions: readonly SessionRecord[], record: SessionRecord, t: Texts = texts("de")): Change {
+  if (sessions.some((s) => s.id === record.id)) return { ok: false, reason: t["main.alreadyExists"] };
   return { ok: true, sessions: [...sessions, record] };
 }
 
-export function renameSession(sessions: readonly SessionRecord[], id: string, name: string): Change {
-  const trimmed = name.trim();
-  if (trimmed === "") return { ok: false, reason: "Name ist leer" };
-  if ([...trimmed].length > SESSION_NAME_MAX) {
-    return { ok: false, reason: `Name ist länger als ${SESSION_NAME_MAX} Zeichen` };
-  }
-  if (!sessions.some((s) => s.id === id)) return { ok: false, reason: "Sitzung unbekannt" };
-  return { ok: true, sessions: sessions.map((s) => (s.id === id ? { ...s, name: trimmed } : s)) };
+export function renameSession(sessions: readonly SessionRecord[], id: string, name: string, t: Texts = texts("de")): Change {
+  const reason = renameProblem(name, sessions.some(s => s.id === id));
+  if (reason) return { ok: false, reason: reason(t) };
+  return { ok: true, sessions: sessions.map((s) => (s.id === id ? { ...s, name: name.trim() } : s)) };
 }
 
-export function setClaudeId(sessions: readonly SessionRecord[], id: string, claudeId: string): Change {
-  if (!isUuid(claudeId)) return { ok: false, reason: "Claude-ID ist keine UUID" };
-  if (!sessions.some((s) => s.id === id)) return { ok: false, reason: "Sitzung unbekannt" };
+export function renameProblem(name: string, sessionExists: boolean): Reason | null {
+  const trimmed = name.trim();
+  if (trimmed === "") return t => t["main.nameEmpty"];
+  if ([...trimmed].length > SESSION_NAME_MAX) return t => t["main.nameLong"](SESSION_NAME_MAX);
+  return sessionExists ? null : t => t["main.sessionUnknown"];
+}
+
+export function setClaudeId(sessions: readonly SessionRecord[], id: string, claudeId: string, t: Texts = texts("de")): Change {
+  if (!isUuid(claudeId)) return { ok: false, reason: t["main.invalidId"] };
+  if (!sessions.some((s) => s.id === id)) return { ok: false, reason: t["main.sessionUnknown"] };
   return { ok: true, sessions: sessions.map((s) => (s.id === id ? { ...s, claudeSessionId: claudeId } : s)) };
 }
 
@@ -212,10 +251,10 @@ export function planAfterLoad(input: LoadInput): LoadPlan {
 }
 
 /** Hinweis nach dem Wiederöffnen (Abend 19e): Sitzungen und/oder Cockpit-Ansicht. */
-export function reopenNotice(sessions: number, dashboard: boolean): string {
-  const sitzungen = `${sessions} ${sessions === 1 ? "Sitzung" : "Sitzungen"}`;
-  if (dashboard) return sessions > 0 ? `Glasscockpit: ${sitzungen} und die Cockpit-Ansicht wieder geöffnet` : "Glasscockpit: Cockpit-Ansicht wieder geöffnet";
-  return `Glasscockpit: ${sitzungen} wieder geöffnet`;
+export function reopenNotice(sessions: number, dashboard: boolean, t: Texts = texts("de")): string {
+  const sitzungen = `${sessions} ${sessions === 1 ? t["main.session"] : t["main.sessions"]}`;
+  if (dashboard) return sessions > 0 ? t["main.reopenAll"](sitzungen) : t["main.reopenDashboard"];
+  return t["main.reopen"](sitzungen);
 }
 
 /** "claude", sonst "claude 2", "claude 3" ...; Vergleich ohne Groß/Klein, Ausgabe klein. */
@@ -239,7 +278,7 @@ export function parseDataText(text: string | null): ParseResult {
   try {
     raw = JSON.parse(text);
   } catch (fehler) {
-    return { data: emptyData(), reason: `data.json nicht lesbar: ${fehler instanceof Error ? fehler.message : String(fehler)}` };
+    return { data: emptyData(), reason: (t) => t["main.dataUnreadable"](fehler instanceof Error ? fehler.message : String(fehler)) };
   }
   return parseData(raw);
 }

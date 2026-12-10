@@ -1,3 +1,5 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 // Auswahl für „Neue Sitzung“ (Abend 7).
 import { lastSegment, joinPath, type Platform } from "./platform-path";
 import { expandHome } from "./settings";
@@ -9,20 +11,25 @@ export interface SessionChoice {
   cwd: string;
   baseName: string;
   /** Abend 19h: Start aus einem Handoff. */
-  handoff?: { path: string; prompt: string; repoMissing: boolean };
+  handoff?: { path: string; prompt: string; repoMissing: boolean; project?: string; task?: string };
+}
+
+export function handoffLabel(project: string, task: string, repoMissing: boolean, t: Texts): string {
+  const base = t["dialog.handoff"](project, task ? `, ${task}` : "");
+  return repoMissing ? t["dialog.missingRepo"](base) : base;
 }
 
 /** Menüeinträge „Weiter: …“ (Abend 19h). Fehlt repo oder der Ordner, startet die Sitzung im Vault. Pfade in inFlight (gerade aufgenommen) erscheinen nicht. */
-export function handoffChoices(items: readonly OpenHandoff[], vault: string, template: string, exists: (dir: string) => boolean, inFlight: ReadonlySet<string> = new Set(), platform: Platform = "darwin"): SessionChoice[] {
+export function handoffChoices(items: readonly OpenHandoff[], vault: string, template: string, exists: (dir: string) => boolean, inFlight: ReadonlySet<string> = new Set(), platform: Platform = "darwin", t: Texts = texts("de")): SessionChoice[] {
   return items.filter((h) => !inFlight.has(h.path)).map((h) => {
     const ok = h.repo !== null && exists(h.repo);
     const cwd = ok ? (h.repo as string) : vault;
-    const base = `Weiter: ${h.project}${h.task ? `, ${h.task}` : ""}`;
+    const repoMissing = h.repo !== null && !ok;
     return {
-      label: h.repo !== null && !ok ? `${base} (Repo fehlt, Start im Vault)` : base,
+      label: handoffLabel(h.project, h.task, repoMissing, t),
       cwd,
       baseName: lastSegment(platform, cwd) || "claude",
-      handoff: { path: h.path, prompt: fillHandoffPrompt(template, { datei: h.path, auftrag: h.task }), repoMissing: h.repo !== null && !ok },
+      handoff: { path: h.path, prompt: fillHandoffPrompt(template, { datei: h.path, auftrag: h.task }), repoMissing, project: h.project, task: h.task },
     };
   });
 }

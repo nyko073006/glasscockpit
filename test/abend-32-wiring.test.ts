@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS, parseSettings } from "../src/core/settings";
 import { ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
 
@@ -18,7 +19,7 @@ describe("Abend 32: Code-Editor verkabelt", () => {
   });
 
   it("Einstellungsseite: Schalter im Abschnitt Terminal, direkt unter der Höchstgröße", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const at = tab.indexOf('"fileViewerAutocomplete", "Datei-Viewer: Vorschläge beim Tippen"');
     expect(at).toBeGreaterThan(tab.indexOf('"fileViewerMaxMb", "Datei-Viewer: Höchstgröße (MB)"'));
     expect(at).toBeLessThan(tab.indexOf('this.group("Benachrichtigung", ['));
@@ -26,7 +27,7 @@ describe("Abend 32: Code-Editor verkabelt", () => {
 
   it("main: Fenster bekommt die Einstellung beim Öffnen", () => {
     expect(read("src/main.ts")).toMatch(
-      /new FileViewerModal\(this\.app, t, \{ maxMb: store\.settings\(\)\.fileViewerMaxMb, autocomplete: store\.settings\(\)\.fileViewerAutocomplete, fontSize: store\.settings\(\)\.fileViewerFontSize, widthPct: store\.settings\(\)\.fileViewerWidthPct, heightPct: store\.settings\(\)\.fileViewerHeightPct, markdown: [^}]*\}, home: homedir\(\), onClosed: refocus \}\)/,
+      /new FileViewerModal\(this\.app, t, \{ \.\.\.this\.dialogLanguage, maxMb: store\.settings\(\)\.fileViewerMaxMb, autocomplete: store\.settings\(\)\.fileViewerAutocomplete, fontSize: store\.settings\(\)\.fileViewerFontSize, widthPct: store\.settings\(\)\.fileViewerWidthPct, heightPct: store\.settings\(\)\.fileViewerHeightPct, markdown: [^}]*\}, home: homedir\(\), onClosed: refocus \}\)/,
     );
   });
 

@@ -1,3 +1,5 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 // Antworten aus dem Claude-Code-Transkript (JSONL) und ihre Codeblöcke: die letzte Antwort, der letzte Handoff-Block. Reine Logik.
 
 export interface CodeBlock {
@@ -126,9 +128,9 @@ export function lastHandoffBlock(jsonl: string, prefix: string): string | null {
 }
 
 /** Kurzbeschriftung: erste nicht leere Zeile, auf maxLen gekürzt, mit vorangestellter Sprache. */
-export function codeBlockLabel(block: CodeBlock, maxLen: number): string {
+export function codeBlockLabel(block: CodeBlock, maxLen: number, t: Texts = texts("de")): string {
   const erste = block.code.split("\n").map((z) => z.trim()).find((z) => z !== "");
-  let text = "(leer)";
+  let text = t["dialog.emptyBlock"];
   if (erste !== undefined) {
     text = erste.length > maxLen ? erste.slice(0, Math.max(0, maxLen - 1)) + "…" : erste;
   }

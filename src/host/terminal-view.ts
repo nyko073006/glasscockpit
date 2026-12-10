@@ -1,3 +1,5 @@
+import { texts } from "../core/i18n";
+import type { Texts } from "../core/texts/en";
 import { ItemView, type Menu, Notice, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { ATTENTION_OSC, type AttentionSignal, bannerText, claudeIdChange, doneIsQuiet, markedTitle, parseSignal, react, repeatsQuestion } from "../core/attention";
 import type { ActivitySignal } from "../core/session-activity";
@@ -6,9 +8,9 @@ import { CSS_PREFIX, DIAG_SNAPSHOT_MS, TRANSCRIPT_POLL_MS, VIEW_TYPE_TERMINAL } 
 import type { PaneProbe, ViewDiagnosis } from "../core/diagnose";
 import { classifyLoadError } from "../core/load-error";
 import type { SessionHandle, SessionManager } from "../core/session-manager";
-import { type Change, type SessionRecord, claudeIdOf } from "../core/session-model";
+import { type Change, type SessionRecord, claudeIdOf, isClaudeLike, hasSignals, sessionTabTitle } from "../core/session-model";
 import { readSessionId } from "../core/session-state";
-import { headerTitle, tabTitle } from "../core/claude-launch";
+import { shortPath } from "../core/claude-launch";
 import { effectiveSoundFile, type CockpitSettings } from "../core/settings";
 import { grayLine, redTerminalText, sessionEndedLine, startSize } from "../core/shell";
 import { buildTestOutput } from "../core/test-output";
@@ -27,7 +29,7 @@ import { TerminalPane } from "./terminal-pane";
 import { ClearLinkProvider } from "./clear-link";
 import { type ClearGuardState, guardedClearInsert } from "./clear-guard";
 import { ChoiceModal } from "./file-viewer-modal";
-import type { HandoffCheck } from "../core/handoff-check";
+import { evaluateHandoffCheck, type HandoffCheck } from "../core/handoff-check";
 import { FileLinkProvider, type LinkTarget, UrlLinkProvider } from "./file-links";
 import { oscLinkUrl } from "../core/file-links";
 import { isDirSync, isFileSync } from "./file-viewer-fs";
@@ -35,11 +37,14 @@ import { TranscriptReader, type TranscriptResult } from "./transcript-reader";
 
 /** Was die View vom Plugin bekommt. Die Sitzungen gehören dem Plugin, nicht der View. */
 export interface TerminalDeps {
+  texts?: () => Texts;
+  onTextChange?: (refresh: () => void) => () => void;
   manager: SessionManager;
   tracker: ViewTracker;
   ptyFactory: NodePtyFactory;
   /** Was für eine fehlende Sitzung gestartet wird: Shell oder claude. */
   plan: (sessionId: string) => Promise<SpawnPlan>;
+  codexStarted?: (id: string, plan: Extract<SpawnPlan, { ok: true }>) => void;
   /** Vault-Basispfad für Notizen, die aus der Dateiliste hereingezogen werden. */
   vaultBase: () => string | null;
   /** Eintrag der Sitzung: Name und Ordner für Tab-Titel und Kopfzeile. */
@@ -136,6 +141,8 @@ export class TerminalView extends ItemView {
     this.deps = deps;
   }
 
+  private get t() { return this.deps.texts?.() ?? texts("de"); }
+
   getViewType(): string {
     return VIEW_TYPE_TERMINAL;
   }
@@ -143,7 +150,7 @@ export class TerminalView extends ItemView {
   getDisplayText(): string {
     const record = this.sessionId ? this.deps.record(this.sessionId) : null;
     const open = this.deps.settings().showOpenTasks ? this.openTasks : 0;
-    if (record && this.sessionId) return markedTitle(tabTitle(record.name, claudeIdOf(record)), this.attention, open);
+    if (record && this.sessionId) return markedTitle(sessionTabTitle(record), this.attention, open);
     return markedTitle(this.title ?? "Glasscockpit Terminal", this.attention, open);
   }
 
@@ -174,18 +181,18 @@ export class TerminalView extends ItemView {
     const id = this.sessionId;
     if (!id) return;
     menu.addItem((item) =>
-      item.setSection("cockpit").setTitle("Umbenennen").setIcon("pencil").onClick(() => this.openRename()),
+      item.setSection("cockpit").setTitle(this.t["dialog.rename"]).setIcon("pencil").onClick(() => this.openRename()),
     );
     menu.addItem((item) =>
-      item.setSection("cockpit").setTitle("Neu starten").setIcon("rotate-ccw").onClick(() => this.deps.restart(id)),
+      item.setSection("cockpit").setTitle(this.t["dialog.restart"]).setIcon("rotate-ccw").onClick(() => this.deps.restart(id)),
     );
     menu.addItem((item) =>
-      item.setSection("cockpit").setTitle("Beenden").setIcon("square").onClick(() => this.deps.stop(id)),
+      item.setSection("cockpit").setTitle(this.t["dialog.end"]).setIcon("square").onClick(() => this.deps.stop(id)),
     );
     menu.addItem((item) =>
       item
         .setSection("cockpit")
-        .setTitle("Gleiche Sitzung in neuem Split")
+        .setTitle(this.t["dialog.split"])
         .setIcon("split")
         .onClick(() => this.deps.openInSplit(id)),
     );
@@ -212,7 +219,7 @@ export class TerminalView extends ItemView {
     const id = this.sessionId;
     const record = id ? this.deps.record(id) : null;
     if (!id || !record) return;
-    new RenameModal(this.app, record.name, (name) => this.deps.rename(id, name)).open();
+    new RenameModal(this.app, record.name, (name) => this.deps.rename(id, name), this.deps).open();
   }
 
   async onOpen(): Promise<void> {
@@ -221,7 +228,7 @@ export class TerminalView extends ItemView {
     // Flex-Spalte: oben die Leiste, darunter füllt der Wrapper den Rest und bemaßt den absolut
     // positionierten xterm-Host. Unten läge Obsidians Statusleiste darüber (Abnahme Abend 6).
     // Der ResizeObserver der Pane sieht das Ein-/Ausblenden als Host-Resize.
-    this.bar = new CodeBlockBar(this.contentEl, () => this.contentEl.win);
+    this.bar = new CodeBlockBar(this.contentEl, () => this.contentEl.win, this.deps);
     const body = this.contentEl.createDiv({ cls: `${CSS_PREFIX}terminal-body` });
     // Pop-out: der Poll-Timer gehört zum Fenster und zieht mit um.
     this.unbindMigrate = this.contentEl.onWindowMigrated(() => {
@@ -237,6 +244,7 @@ export class TerminalView extends ItemView {
       {
         // Name aus einer obsidian://-URL: Obsidian findet die Datei auch im Unterordner; null, wenn es sie nicht gibt.
         resolveName: (name) => this.app.metadataCache.getFirstLinkpathDest(name, "")?.path ?? null,
+        texts: () => this.t,
         notify: (text) => void new Notice(text),
       },
     );
@@ -266,7 +274,7 @@ export class TerminalView extends ItemView {
         row: (y) => pane.bufferRow(y),
         enabled: () => {
           const kind = this.sessionId ? this.deps.record(this.sessionId)?.kind : undefined;
-          return this.deps.settings().clearLink && kind !== undefined && kind !== "shell";
+          return this.deps.settings().clearLink && isClaudeLike(kind);
         },
         hasSelection: () => pane.hasSelection(),
         // Wie Tippen in die PTY der angeklickten Sitzung (SessionHandle dieser View), nicht über das Ziel der jüngsten Sitzung
@@ -280,11 +288,14 @@ export class TerminalView extends ItemView {
           void guardedClearInsert({
             enabled: () => this.deps.settings().checkBeforeClear,
             check: () => (this.sessionId ? this.deps.handoffCheck(this.sessionId) : Promise.resolve(null)),
-            confirm: (gaps, onYes) => {
-              new ChoiceModal(this.app, "Trotzdem clearen?", "Die Übergabe ist nicht fertig:\n" + gaps.map((g) => "– " + g).join("\n"), [
-                { label: "Abbrechen", action: () => this.pane?.focus() },
-                { label: "Trotzdem clearen", warning: true, action: onYes },
-              ]).open();
+            confirm: (gaps, onYes, input) => {
+              new ChoiceModal(this.app, t => t["dialog.clearTitle"], t => {
+                const current = input ? evaluateHandoffCheck(input, t).gaps : gaps;
+                return t["dialog.clearMessage"] + current.map(g => "– " + g).join("\n");
+              }, [
+                { label: t => t["dialog.cancel"], action: () => this.pane?.focus() },
+                { label: t => t["dialog.clear"], warning: true, action: onYes },
+              ], this.deps).open();
             },
             insert,
             log: (m) => console.warn(`[glasscockpit] ${m}`),
@@ -392,7 +403,7 @@ export class TerminalView extends ItemView {
     this.applyResult(result);
     const last: CodeBlock | undefined = result.blocks[result.blocks.length - 1];
     if (!last) return false;
-    await copyCodeBlock(this.contentEl.win, last);
+    await copyCodeBlock(this.contentEl.win, last, this.deps);
     return true;
   }
 
@@ -477,7 +488,7 @@ export class TerminalView extends ItemView {
   /** Die Claude-ID (nicht die Cockpit-id), wenn hier Claude Code läuft, sonst null (Shell oder keine Sitzung). */
   claudeSessionId(): string | null {
     const id = this.sessionId;
-    if (!id || this.deps.manager.meta(id)?.kind !== "claude") return null;
+    if (!id || !isClaudeLike(this.deps.manager.meta(id)?.kind)) return null;
     const record = this.deps.record(id);
     return record ? claudeIdOf(record) : id;
   }
@@ -488,7 +499,7 @@ export class TerminalView extends ItemView {
   }
 
   writeTestOutput(): void {
-    this.pane?.write(buildTestOutput());
+    this.pane?.write(buildTestOutput(this.deps.texts?.() ?? texts("de")));
   }
 
   diagnose(): ViewDiagnosis {
@@ -518,6 +529,7 @@ export class TerminalView extends ItemView {
         return;
       }
       const plan = await this.deps.plan(id);
+      let transferredSignals = false;
       try {
         if (!this.pane || this.sessionId !== id) return;
         if (!plan.ok) {
@@ -533,18 +545,25 @@ export class TerminalView extends ItemView {
           console.error("Glasscockpit: Start gescheitert", {
             zeit: new Date().toISOString(),
             file: plan.spawn.file,
-            args: plan.spawn.args,
+            ...(isClaudeLike(plan.meta.kind) ? { args: plan.spawn.args } : {}),
             cwd: plan.spawn.cwd,
             fehler: spawned.error,
           });
-          this.showError(classifyLoadError(spawned.error, hostPlatform()).message);
+          this.showError(classifyLoadError(spawned.error, hostPlatform(), this.deps.texts?.() ?? texts("de")).message);
           return;
+        }
+        if (spawned.created && plan.meta.kind === "codex" && this.deps.codexStarted) {
+          this.deps.codexStarted(id, plan);
+          transferredSignals = true;
         }
         // Graue Zeile vor der Claude-Ausgabe (die PTY liefert ihre Daten erst später).
         if (plan.notice) this.pane.write(grayLine(plan.notice));
       } finally {
         // Der reservierte Limit-Platz ist ab jetzt durch die laufende PTY gedeckt (oder der Start ist gescheitert).
-        if (plan.ok) plan.release();
+        if (plan.ok) {
+          if (!transferredSignals) plan.codexSignals?.close();
+          plan.release();
+        }
       }
     }
 
@@ -570,7 +589,7 @@ export class TerminalView extends ItemView {
         this.viewChunks++;
         pane.write(chunk);
       }),
-      handle.onExit((exitCode) => pane.write(sessionEndedLine(exitCode))),
+      handle.onExit((exitCode) => pane.write(sessionEndedLine(exitCode, this.t))),
       pane.onInput((input) => handle.write(input)),
     );
     replay = false;
@@ -581,9 +600,9 @@ export class TerminalView extends ItemView {
     if (size) handle.resize(size.cols, size.rows);
     pane.focus();
 
-    // Leiste, Poll und Benachrichtigung nur bei Claude-Sitzungen.
-    const claudeId = this.claudeSessionId();
-    if (claudeId) {
+    const kind = manager.meta(id)?.kind;
+    // OSC 777 ist Claudes Signaltransport. Codex-Signale kommen über die Signaldatei.
+    if (hasSignals(kind) && isClaudeLike(kind)) {
       // Fremde OSC 777 (ohne cockpit:) gibt false zurück, xterm verarbeitet sie weiter.
       this.unsubscribe.push(
         pane.onOsc(ATTENTION_OSC, (data) => {
@@ -594,6 +613,9 @@ export class TerminalView extends ItemView {
           return true;
         }),
       );
+    }
+    const claudeId = this.claudeSessionId();
+    if (claudeId) {
       this.reader = new TranscriptReader(claudeId, undefined, undefined, hostPlatform());
       this.readerId = claudeId;
       // Ein gemerkter Handoff steht sofort da (etwa nach „Neu starten“), nicht erst mit dem ersten Poll.
@@ -631,7 +653,12 @@ export class TerminalView extends ItemView {
 
   /** Von außen ausgelöste Aufmerksamkeit (Diff-Ansicht, Abend 17): wirkt wie das Hook-Signal derselben Art, mit allen Einstellungen. */
   signalAttention(signal: AttentionSignal): void {
-    this.onAttention(signal);
+    if (this.sessionId && isClaudeLike(this.deps.record(this.sessionId)?.kind)) this.onAttention(signal);
+  }
+
+  codexAttention(signal: AttentionSignal | "idle"): void {
+    if (signal === "idle") this.clearAttention();
+    else this.onAttention(signal);
   }
 
   /** Signal aus dem PTY-Strom: busy nur merken, done/question benachrichtigen, session wechselt die Claude-ID. */
@@ -733,7 +760,7 @@ export class TerminalView extends ItemView {
       if (s.alertBanner) {
         const id = this.sessionId;
         const name = (id ? this.deps.record(id)?.name : null) ?? this.title ?? "Claude";
-        showBanner(this.contentEl.win, id, "Glasscockpit", bannerText(name, signal), () => this.bringToFront(), s.bannerSeconds);
+        showBanner(this.contentEl.win, id, "Glasscockpit", bannerText(name, signal, this.t), () => this.bringToFront(), s.bannerSeconds);
       }
     }
   }
@@ -796,7 +823,7 @@ export class TerminalView extends ItemView {
     leaf.updateHeader?.();
     const id = this.sessionId;
     const record = id ? this.deps.record(id) : null;
-    const full = id && record ? headerTitle(record.name, claudeIdOf(record), record.cwd, this.deps.home, hostPlatform()) : this.getDisplayText();
+    const full = id && record ? `${sessionTabTitle(record)} · ${shortPath(record.cwd, this.deps.home, hostPlatform())}` : this.getDisplayText();
     (this as { titleEl?: HTMLElement }).titleEl?.setText(full);
     leaf.tabHeaderEl?.setAttr("aria-label", full);
   }

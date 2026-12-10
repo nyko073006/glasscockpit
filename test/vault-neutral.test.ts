@@ -3,10 +3,13 @@ import { describe, expect, it } from "vitest";
 import { personalTerms } from "./helpers/denylist";
 import { DEFAULT_SETTINGS, parseSettings, validateSetting, normalizeSetting } from "../src/core/settings";
 import { RADAR_SLOTS } from "../src/core/constants";
-import { UNSET_SHORT, UNSET_SETTING_LABEL, UNSET_TEXT, isUnset, radarShort, unsetHint } from "../src/core/unset";
+import { isUnset, radarShort, unsetHint } from "../src/core/unset";
 import { composeFeed, composeRadars, type FeedParts } from "../src/core/feed-compose";
 import { fieldValues } from "../src/core/cockpit-panels";
 import type { CockpitFeed } from "../src/core/cockpit-feed";
+import { texts, type Reason } from "../src/core/i18n";
+
+const grund = (r: Reason | null) => r?.(texts("de")) ?? null;
 
 // Abend 21.1: Kein Vorgabewert setzt ein bestimmtes Vault voraus. Leer heißt „nicht eingerichtet“, nie Fehler.
 
@@ -38,23 +41,23 @@ describe("leeres Vault", () => {
 
 describe("Validatoren: leer ist erlaubt, Form gilt nur für nicht leere Werte", () => {
   it.each(["projectsRoot", "briefingsDir", "inboxDir", "dailyDir", "indexFile"] as const)("%s darf leer sein", (key) => {
-    expect(validateSetting(key, "")).toBeNull();
-    expect(validateSetting(key, "  ")).toBeNull();
-    expect(validateSetting(key, " / ")).toBeNull();
+    expect(grund(validateSetting(key, ""))).toBeNull();
+    expect(grund(validateSetting(key, "  "))).toBeNull();
+    expect(grund(validateSetting(key, " / "))).toBeNull();
     expect(parseSettings({ [key]: "" }).invalid).toEqual([]);
   });
   it("Form nicht leerer Werte bleibt geprüft", () => {
-    expect(validateSetting("inboxDir", "a/../b")).toBe("darf kein .. enthalten");
-    expect(validateSetting("briefingsDir", "../x")).toBe("darf kein .. enthalten");
-    expect(validateSetting("dailyDir", "x/..")).toBe("darf kein .. enthalten");
-    expect(validateSetting("indexFile", "Index")).toBe("muss auf .md enden");
-    expect(validateSetting("indexFile", "../Index.md")).toBe("darf kein .. enthalten");
-    expect(validateSetting("indexFile", "Index.md")).toBeNull();
-    expect(validateSetting("inboxDir", 5)).not.toBeNull();
-    expect(validateSetting("projectsRoot", 5)).not.toBeNull();
+    expect(grund(validateSetting("inboxDir", "a/../b"))).toBe("darf kein .. enthalten");
+    expect(grund(validateSetting("briefingsDir", "../x"))).toBe("darf kein .. enthalten");
+    expect(grund(validateSetting("dailyDir", "x/.."))).toBe("darf kein .. enthalten");
+    expect(grund(validateSetting("indexFile", "Index"))).toBe("muss auf .md enden");
+    expect(grund(validateSetting("indexFile", "../Index.md"))).toBe("darf kein .. enthalten");
+    expect(grund(validateSetting("indexFile", "Index.md"))).toBeNull();
+    expect(grund(validateSetting("inboxDir", 5))).not.toBeNull();
+    expect(grund(validateSetting("projectsRoot", 5))).not.toBeNull();
   });
   it("tasksFile bleibt nicht leer", () => {
-    expect(validateSetting("tasksFile", "")).toBe("darf nicht leer sein");
+    expect(grund(validateSetting("tasksFile", ""))).toBe("darf nicht leer sein");
     expect(parseSettings({ tasksFile: "" }).invalid).toEqual(["tasksFile"]);
     expect(parseSettings({ tasksFile: "" }).settings.tasksFile).toBe("Cockpit Tasks.md");
   });
@@ -66,10 +69,10 @@ describe("Validatoren: leer ist erlaubt, Form gilt nur für nicht leere Werte", 
 
 describe("lintCommand", () => {
   it("beliebiger Text, leer = aus, getrimmt", () => {
-    expect(validateSetting("lintCommand", "")).toBeNull();
-    expect(validateSetting("lintCommand", "/lint")).toBeNull();
-    expect(validateSetting("lintCommand", "prüfe das Vault")).toBeNull();
-    expect(validateSetting("lintCommand", 3)).not.toBeNull();
+    expect(grund(validateSetting("lintCommand", ""))).toBeNull();
+    expect(grund(validateSetting("lintCommand", "/lint"))).toBeNull();
+    expect(grund(validateSetting("lintCommand", "prüfe das Vault"))).toBeNull();
+    expect(grund(validateSetting("lintCommand", 3))).not.toBeNull();
     expect(parseSettings({ lintCommand: "  /lint  " }).settings.lintCommand).toBe("/lint");
     expect(parseSettings({ lintCommand: 3 }).invalid).toEqual(["lintCommand"]);
   });
@@ -98,9 +101,9 @@ describe("radars: Liste", () => {
     expect(RADAR_SLOTS).toBe(2);
     const drei = [1, 2, 3].map((i) => ({ name: `R${i}`, stateFile: `f${i}` }));
     expect(parseSettings({ radars: drei }).settings.radars).toHaveLength(2);
-    expect(validateSetting("radars", drei)).toBe("höchstens 2 Radare");
-    expect(validateSetting("radars", drei.slice(0, 2))).toBeNull();
-    expect(validateSetting("radars", [{ name: "A" }])).not.toBeNull();
+    expect(grund(validateSetting("radars", drei))).toBe("höchstens 2 Radare");
+    expect(grund(validateSetting("radars", drei.slice(0, 2)))).toBeNull();
+    expect(grund(validateSetting("radars", [{ name: "A" }]))).not.toBeNull();
   });
   it("die Standardliste wird nicht geteilt", () => {
     const a = parseSettings(undefined).settings;
@@ -119,8 +122,8 @@ describe("isUnset, Hinweistexte, Kürzel", () => {
     expect(isUnset(" a ")).toBe(false);
   });
   it("Hinweis nennt die Einstellung mit dem Namen der Einstellungsseite", () => {
-    expect(UNSET_TEXT).toBe("nicht eingerichtet");
-    expect(UNSET_SETTING_LABEL.inboxDir).toBe("Inbox-Ordner");
+    expect(texts("de")["dashboard.unset"]).toBe("nicht eingerichtet");
+    expect(unsetHint("inboxDir")).toContain("Inbox-Ordner");
     expect(unsetHint("inboxDir")).toBe("Nicht eingerichtet: Einstellung „Inbox-Ordner“ ausfüllen.");
     expect(unsetHint("radars")).toContain("„Radare“");
     expect(unsetHint("projectsRoot")).toContain("„Projektordner“");
@@ -205,7 +208,7 @@ describe("fieldValues: nicht eingerichtet", () => {
     expect(v.vault.lines.map((l) => l.value)).toEqual(["–", "–", "–"]);
     expect(v.repos.big).toBe("–");
     expect(v.loc.big).toBe("–");
-    expect(UNSET_SHORT).toBe("aus");
+    expect(texts("de")["dashboard.unsetShort"]).toBe("aus");
   });
   it("Fokus: ohne Briefing-Ordner Hinweis und keine Zeilen", () => {
     const v = fieldValues(feed({ focus: ["a"], unset: { ...gesetzt, briefings: true } }), fs, NOW);
@@ -229,7 +232,7 @@ describe("fieldValues: nicht eingerichtet", () => {
     const v = fieldValues(feed({ radars: [{ name: "Projekt-Monitor", lamp: "green" }, { name: "Depot", lamp: "unset" }, { name: "Dritter", lamp: "red" }] }), fs, NOW).radars;
     expect(v.lamps).toHaveLength(RADAR_SLOTS);
     expect(v.lamps[0]).toMatchObject({ id: "radar0", label: "Projekt-Monitor", short: "PR", tone: "green", text: "heute geschrieben" });
-    expect(v.lamps[1]).toMatchObject({ label: "Depot", short: "DE", tone: "gray", text: `${UNSET_TEXT}: Einstellung „${UNSET_SETTING_LABEL.radars}“` });
+    expect(v.lamps[1]).toMatchObject({ label: "Depot", short: "DE", tone: "gray", text: `nicht eingerichtet: Einstellung „Radare“` });
     expect(v.hint).toBeNull();
   });
   it("keine Radare: leere Lampen und Hinweis", () => {
@@ -244,8 +247,8 @@ describe("Radar-Feld ohne Radare (Quelltext der Ansicht)", () => {
   it("schreibt das kurze „aus“ im Stil der Radar-Beschriftung, nicht den langen Text", () => {
     const i = src.indexOf("cockpit-radars-unset");
     const block = src.slice(i - 100, i + 300);
-    expect(block).toContain("UNSET_SHORT");
-    expect(block).not.toContain("UNSET_TEXT");
+    expect(block).toContain('t["dashboard.unsetShort"]');
+    expect(block).not.toContain('t["dashboard.unset"]');
     expect(block).toContain("aria-label");
     expect(block).toContain("title");
   });

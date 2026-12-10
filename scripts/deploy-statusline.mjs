@@ -13,13 +13,18 @@ const ZIEL = process.argv[2] ? resolve(process.argv[2]) : join(homedir(), ".clau
 
 const ordner = dirname(ZIEL);
 mkdirSync(ordner, { recursive: true });
-const tmp = join(ordner, `.statusline-command.sh.${process.pid}.tmp`);
-try {
-  copyFileSync(QUELLE, tmp);
-  chmodSync(tmp, 0o755);
-  renameSync(tmp, ZIEL);
-} catch (e) {
-  rmSync(tmp, { force: true });
-  throw e;
+function kopiereAtomar(quelle, ziel, modus) {
+  const tmp = join(ordner, `.statusline.${process.pid}.tmp`);
+  try {
+    copyFileSync(quelle, tmp);
+    chmodSync(tmp, modus);
+    renameSync(tmp, ziel);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
 }
+const helfer = join(ordner, "fable-usage.mjs");
+if (ZIEL === helfer) throw new Error("Statusskript und Helfer benötigen verschiedene Dateinamen.");
+kopiereAtomar(join(ROOT, "statusline", "fable-usage.mjs"), helfer, 0o644);
+kopiereAtomar(QUELLE, ZIEL, 0o755);
 console.log(`Statuszeile kopiert: ${QUELLE} -> ${ZIEL}`);

@@ -1,3 +1,5 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 import { EFFORT_STEPS } from "./constants";
 import type { EffortStep } from "./effort";
 
@@ -63,6 +65,10 @@ export function leverKeyStep(step: EffortStep, key: string): EffortStep | null {
 }
 
 /** `aria-valuetext` des Schiebers: Name der Stufe und Platz im Weg („high, Stufe 4 von 6“). */
-export function leverValueText(step: EffortStep): string {
-  return `${step}, Stufe ${EFFORT_STEPS.indexOf(step) + 1} von ${EFFORT_STEPS.length}`;
+export function effortLabel(step: EffortStep, t: Texts): string {
+  return step === "aus" ? t["settings.nextEffort.opt.aus"] : step;
+}
+
+export function leverValueText(step: EffortStep, t: Texts = texts("de")): string {
+  return t["cockpit.level"](effortLabel(step, t), String(EFFORT_STEPS.indexOf(step) + 1), String(EFFORT_STEPS.length));
 }

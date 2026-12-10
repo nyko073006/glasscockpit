@@ -1,3 +1,5 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 // Aufmerksamkeitssignal (Abend 7): Hooks von Claude Code geben per `terminalSequence` eine OSC-777-Sequenz
 // in den PTY-Strom aus. Format gemessen am 04.10.2026 (claude 2.1.x, echte PTY).
 
@@ -200,6 +202,6 @@ export function doneIsQuiet(signal: AttentionSignal, quietOn: boolean, open: num
   return signal === "done" && quietOn && open > 0;
 }
 
-export function bannerText(name: string, signal: AttentionSignal): string {
-  return signal === "done" ? `${name} ist fertig` : `${name} hat eine Frage`;
+export function bannerText(name: string, signal: AttentionSignal, t: Texts = texts("de")): string {
+  return signal === "done" ? t["dialog.done"](name) : t["dialog.question"](name);
 }

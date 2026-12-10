@@ -87,7 +87,7 @@ describe("Lockfile atomar", () => {
 
 describe("Shell bekommt keine Variablen, Claude nur bei laufender Brücke", () => {
   const launcher = read("src/host/launcher.ts");
-  const shellZweig = launcher.slice(launcher.indexOf('record.kind === "shell"'), launcher.indexOf("isDirectory(record.cwd)"));
+  const shellZweig = launcher.slice(launcher.indexOf("private async planShell("), launcher.indexOf("async programAvailable("));
   it("der Shell-Zweig im Launcher kennt weder ideEnv noch die Variablen", () => {
     expect(shellZweig.length).toBeGreaterThan(50);
     expect(shellZweig).not.toMatch(/ideEnv|ENABLE_IDE_INTEGRATION|CLAUDE_CODE_SSE_PORT/);
@@ -117,7 +117,7 @@ describe("Shell bekommt keine Variablen, Claude nur bei laufender Brücke", () =
 describe("Verkabelung in main.ts", () => {
   const main = read("src/main.ts");
   it("der Befehl hat die ID mention-selection und den Namen „Auswahl an Claude erwähnen“", () => {
-    expect(main).toMatch(/id:\s*"mention-selection",\s*name:\s*"Auswahl an Claude erwähnen"/);
+    expect(main).toMatch(/id:\s*"mention-selection",\s*name:\s*commandTexts\["command\.mention-selection"\]/);
   });
   it("das Ziel ist die jüngste Terminal-Sitzung über sendTarget, nie getActiveViewOfType", () => {
     const start = main.indexOf("private mentionSelection()");

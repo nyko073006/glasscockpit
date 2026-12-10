@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS, validateSetting } from "../src/core/settings";
+import { texts, type Reason } from "../src/core/i18n";
+import { settingsTabSource } from "./helpers/settings-source";
+
+const grund = (r: Reason | null) => r?.(texts("de")) ?? null;
 
 // Nachtrag 41c: Schatten am aktiven Tab im hellen Theme, abschaltbar (tabShadow).
 const src = (p: string): string => readFileSync(resolve(process.cwd(), p), "utf8");
@@ -9,12 +13,12 @@ const src = (p: string): string => readFileSync(resolve(process.cwd(), p), "utf8
 describe("Einstellung tabShadow", () => {
   it("ist an und nur an/aus", () => {
     expect(DEFAULT_SETTINGS.tabShadow).toBe(true);
-    expect(validateSetting("tabShadow", false)).toBeNull();
-    expect(validateSetting("tabShadow", "an")).toBe("muss an oder aus sein");
+    expect(grund(validateSetting("tabShadow", false))).toBeNull();
+    expect(grund(validateSetting("tabShadow", "an"))).toBe("muss an oder aus sein");
   });
 
   it("steht auf der Einstellungsseite im Abschnitt Terminal", () => {
-    const tab = src("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const terminal = tab.slice(tab.indexOf('this.group("Terminal"'), tab.indexOf('this.group("Benachrichtigung"'));
     expect(terminal).toContain('this.toggleField(\n          "tabShadow"');
   });

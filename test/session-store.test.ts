@@ -2,8 +2,14 @@ import { describe, expect, it } from "vitest";
 import { SessionStore } from "../src/core/session-store";
 import type { CockpitData, SessionRecord } from "../src/core/session-model";
 import { DEFAULT_SETTINGS, validateSetting } from "../src/core/settings";
+import { texts, type Reason } from "../src/core/i18n";
 import { FakeTimers } from "./helpers/fakes";
 import { TODAY_DONE_MAX } from "../src/core/constants";
+
+const de = texts("de");
+const grund = (r: Reason | null) => r?.(de) ?? null;
+/** Ablehnung mit dem Grund als deutschem Text (der Store liefert eine Textfunktion). */
+const ablehnung = (r: { ok: true } | { ok: false; reason: Reason }) => (r.ok ? r : { ok: false, reason: r.reason(de) });
 
 const rec = (id: string, name = "claude"): SessionRecord => ({ id, name, kind: "claude", cwd: "/v", createdAt: "t" });
 function setup(initial: SessionRecord[] = []) {
@@ -12,6 +18,31 @@ function setup(initial: SessionRecord[] = []) {
   const store = new SessionStore({ schemaVersion: 1, sessions: initial, settings: DEFAULT_SETTINGS, recentSkills: [], openAtUnload: [], dashboardAtUnload: null, briefingDone: null, remindersDone: null, tasksDone: null }, async (d) => { saves.push(d); }, timers, 300);
   return { store, saves, timers };
 }
+
+describe("Sprachabhängige Inhaltsvorgaben", () => {
+  it("wechselt beide eingebauten Fassungen und behält eigene Werte und Speicherdaten", async () => {
+    const { store, saves } = setup();
+    store.updateSetting("language", "en");
+    const english = store.settings();
+    expect(english.focusHeading).toBe("Today's focus");
+    expect(english.tasksAddHeading).toBe("Today");
+    expect(english.handoffPrompt).toBe("Handoff: {datei}\nNext task: {auftrag}");
+    expect(english.continuePrompt).toContain("Read the latest file in {ordner}/");
+    for (const key of ["focusHeading", "tasksAddHeading", "continuePrompt", "handoffPrompt"] as const) {
+      store.updateSetting(key, english[key]);
+    }
+    const headings: string[] = [];
+    store.onSettingsChange((s) => headings.push(s.focusHeading));
+    store.updateSetting("language", "de");
+    expect(headings).toEqual(["Heute dran"]);
+    expect(store.settings()).toMatchObject({ ...DEFAULT_SETTINGS, language: "de" });
+    await store.flush();
+    expect(saves.at(-1)?.settings.focusHeading).toBe("Today's focus");
+    store.updateSettings({ tasksAddHeading: "", focusHeading: " Heute dran ", continuePrompt: "Weiter mit {ordner}", handoffPrompt: " Eigener Auftrag: {auftrag} " });
+    store.updateSetting("language", "en");
+    expect(store.settings()).toMatchObject({ tasksAddHeading: "", focusHeading: " Heute dran ", continuePrompt: "Weiter mit {ordner}", handoffPrompt: " Eigener Auftrag: {auftrag} " });
+  });
+});
 
 describe("SessionStore: zuletzt benutzte Skills", () => {
   it("useSkill: nach vorn, ohne Dopplung, begrenzt, Listener, entprellt gespeichert", () => {
@@ -62,7 +93,7 @@ describe("SessionStore: ideDiff braucht ideBridge (06.10.2026)", () => {
     store.updateSetting("ideBridge", false);
     timers.advance(300);
     const before = saves.length;
-    expect(store.updateSetting("ideDiff", true)).toEqual({ ok: false, reason: "braucht die IDE-Brücke" });
+    expect(ablehnung(store.updateSetting("ideDiff", true))).toEqual({ ok: false, reason: "braucht die IDE-Brücke" });
     expect(store.settings().ideDiff).toBe(false);
     timers.advance(300);
     expect(saves).toHaveLength(before);
@@ -112,13 +143,13 @@ describe("SessionStore.updateSettings: mehrere Felder in einem Zug (Abend 29), j
     }
   });
   it("ein ungültiges Feld: { ok: false, reason }, nichts übernommen, kein Event, nichts gespeichert", () => {
-    const reason = validateSetting("contextWarn", -1);
+    const reason = grund(validateSetting("contextWarn", -1));
     expect(reason).not.toBeNull();
     for (const p of reihenfolgen({ telegramOnDone: true, contextWarn: -1 })) {
       const { store, saves, timers } = setup();
       const seen: unknown[] = [];
       store.onSettingsChange((s) => seen.push(s));
-      expect(store.updateSettings(p)).toEqual({ ok: false, reason });
+      expect(ablehnung(store.updateSettings(p))).toEqual({ ok: false, reason });
       expect(store.settings()).toEqual(DEFAULT_SETTINGS);
       expect(seen).toHaveLength(0);
       timers.advance(1000);
@@ -128,11 +159,11 @@ describe("SessionStore.updateSettings: mehrere Felder in einem Zug (Abend 29), j
   it("zwei ungültige Felder: der Grund des in DEFAULT_SETTINGS früheren Schlüssels, in jeder Reihenfolge (Abend 30)", () => {
     const keys = Object.keys(DEFAULT_SETTINGS);
     expect(keys.indexOf("maxSessions")).toBeLessThan(keys.indexOf("contextWarn"));
-    const reason = validateSetting("maxSessions", 0);
+    const reason = grund(validateSetting("maxSessions", 0));
     expect(reason).not.toBeNull();
-    expect(reason).not.toBe(validateSetting("contextWarn", -1));
+    expect(reason).not.toBe(grund(validateSetting("contextWarn", -1)));
     for (const p of reihenfolgen({ contextWarn: -1, maxSessions: 0 })) {
-      expect(setup().store.updateSettings(p)).toEqual({ ok: false, reason });
+      expect(ablehnung(setup().store.updateSettings(p))).toEqual({ ok: false, reason });
     }
   });
   it("Abhängigkeit wird gegen den Zustand mit den übrigen Patch-Feldern geprüft: Brücke aus + Diff an wird abgelehnt, nichts übernommen", () => {
@@ -140,7 +171,7 @@ describe("SessionStore.updateSettings: mehrere Felder in einem Zug (Abend 29), j
       const { store, saves, timers } = setup();
       const seen: unknown[] = [];
       store.onSettingsChange((s) => seen.push(s));
-      expect(store.updateSettings(p)).toEqual({ ok: false, reason: "braucht die IDE-Brücke" });
+      expect(ablehnung(store.updateSettings(p))).toEqual({ ok: false, reason: "braucht die IDE-Brücke" });
       expect(store.settings().ideBridge).toBe(true);
       expect(store.settings().ideDiff).toBe(false);
       expect(seen).toHaveLength(0);
@@ -168,7 +199,7 @@ describe("SessionStore.updateSettings: mehrere Felder in einem Zug (Abend 29), j
       expect(store.updateSettings(p)).toEqual({ ok: true });
       expect(seen).toEqual([[180000, 190000]]);
       for (const q of reihenfolgen({ contextWarn: 195000, contextHandoff: 185000 })) {
-        expect(store.updateSettings(q)).toEqual({ ok: false, reason: "muss unter der Handoff-Schwelle liegen" });
+        expect(ablehnung(store.updateSettings(q))).toEqual({ ok: false, reason: "muss unter der Handoff-Schwelle liegen" });
       }
       expect(store.settings()).toMatchObject({ contextWarn: 180000, contextHandoff: 190000 });
       expect(seen).toHaveLength(1);
@@ -207,7 +238,7 @@ describe("SessionStore.updateSettings: mehrere Felder in einem Zug (Abend 29), j
     store.onSettingsChange((s) => seen.push(s.maxSessions));
     expect(store.updateSetting("maxSessions", 7)).toEqual({ ok: true });
     expect(seen).toEqual([7]);
-    expect(store.updateSetting("contextWarn", -1)).toEqual({ ok: false, reason: validateSetting("contextWarn", -1) });
+    expect(ablehnung(store.updateSetting("contextWarn", -1))).toEqual({ ok: false, reason: grund(validateSetting("contextWarn", -1)) });
     expect(seen).toEqual([7]);
   });
 });
@@ -248,7 +279,7 @@ describe("SessionStore", () => {
 
   it("updateSetting lehnt Ungültiges ab und speichert nichts", () => {
     const { store, saves, timers } = setup();
-    expect(store.updateSetting("maxSessions", 0)).toEqual({ ok: false, reason: "ganze Zahl von 1 bis 50" });
+    expect(ablehnung(store.updateSetting("maxSessions", 0))).toEqual({ ok: false, reason: "ganze Zahl von 1 bis 50" });
     timers.advance(1000);
     expect(saves).toHaveLength(0);
     expect(store.settings().maxSessions).toBe(DEFAULT_SETTINGS.maxSessions);
@@ -595,4 +626,20 @@ describe("SessionStore: Aufgaben-Stand der Karte „Heute“ (Nachtrag 44e)", ()
     timers.advance(300);
     expect(saves.at(-1)?.tasksDone).toEqual({ date: "2026-11-11", keys: ["a"] });
   });
+});
+
+it("übernimmt Codex-Wechsel nur für einen Codex-Eintrag und speichert das Zurücksetzen", async () => {
+  const first = "00335600-1111-2222-3333-0123456789ab";
+  const next = "00335600-1111-2222-3333-0123456789ac";
+  const { store, saves } = setup([rec("claude"), { ...rec("codex"), kind: "codex" }]);
+  expect(store.setCodexSessionId("codex", first)).toBe(true);
+  expect(store.setCodexSessionId("claude", next)).toBe(false);
+  expect(store.setCodexSessionId("codex", "ungültig")).toBe(false);
+  expect(store.setCodexSessionId("codex", next)).toBe(true);
+  expect(store.get("codex")?.codexSessionId).toBe(next);
+  await store.flush();
+  expect(saves.at(-1)?.sessions[1]).toHaveProperty("codexSessionId", next);
+  expect(store.setCodexSessionId("codex", null)).toBe(true);
+  await store.flush();
+  expect(saves.at(-1)?.sessions[1]).not.toHaveProperty("codexSessionId");
 });

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { PullState, errorText, formatPullStatus, pullDue, pullResultFromExec, type PullSnapshot } from "../src/core/pull-state";
 
+import { texts } from "../src/core/i18n";
+
 const time = (ms: number) => `T${ms}`;
 const fmt = (s: PullSnapshot) => formatPullStatus(s, time);
 
@@ -78,6 +80,15 @@ describe("errorText", () => {
 });
 
 describe("formatPullStatus", () => {
+  it("übersetzt einen gespeicherten Pull-Fehler beim Sprachwechsel und erhält fremdes stderr", () => {
+    const p = new PullState();
+    p.finish({ ok: false, stderr: "", timedOut: true }, 7);
+    expect(formatPullStatus(p.snapshot(), time, texts("en")).text).toBe("Pull at T7 failed: Timed out after 30 s");
+    expect(fmt(p.snapshot()).text).toBe("Pull T7 fehlgeschlagen: Zeitüberschreitung nach 30 s");
+    p.finish({ ok: false, stderr: "fatal: fremder Text" }, 8);
+    expect(formatPullStatus(p.snapshot(), time, texts("en")).text).toBe("Pull at T8 failed: fatal: fremder Text");
+  });
+
   it("alle Zustände", () => {
     expect(fmt({ status: "idle", at: null, error: null })).toEqual({ text: "noch nicht gepullt", error: false });
     expect(fmt({ status: "running", at: 1, error: null })).toEqual({ text: "pullt …", error: false });

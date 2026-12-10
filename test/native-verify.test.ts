@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NATIVE_TARGETS } from "../src/core/shell";
+import { texts } from "../src/core/i18n";
 import {
   DOWNLOAD_TARGETS, downloadDoneText, type FoundEntry, isSafeRelPath, nativeAssetName, nativeAssetUrl, nativeDownloadHint, nativeStatusText,
   verifyNative, zipListingProblem,
@@ -23,13 +24,13 @@ describe("Abend 26 (1): verifyNative", () => {
   it("fehlende Datei: Grund nennt den Pfad", () => {
     const r = verifyNative(erwartet, gut().filter((e) => e.path !== "package.json"));
     expect(r).toMatchObject({ ok: false, code: "fehlt" });
-    expect(!r.ok && r.reason).toContain("package.json");
+    expect(!r.ok && r.reason(texts("de"))).toContain("package.json");
   });
 
   it("Zusatzdatei: Grund nennt den Pfad", () => {
     const r = verifyNative(erwartet, [...gut(), { path: "lib/evil.js", kind: "file", sha256: H1 }]);
     expect(r).toMatchObject({ ok: false, code: "zusatz" });
-    expect(!r.ok && r.reason).toContain("lib/evil.js");
+    expect(!r.ok && r.reason(texts("de"))).toContain("lib/evil.js");
   });
 
   it("Zusatzordner, der zu keiner erwarteten Datei führt, ist eine Zusatzdatei", () => {
@@ -46,7 +47,7 @@ describe("Abend 26 (1): verifyNative", () => {
   it("falsche Summe: Grund nennt den Pfad", () => {
     const r = verifyNative(erwartet, gut().map((e) => (e.path === "lib/index.js" ? { ...e, sha256: H1 } : e)));
     expect(r).toMatchObject({ ok: false, code: "summe" });
-    expect(!r.ok && r.reason).toContain("lib/index.js");
+    expect(!r.ok && r.reason(texts("de"))).toContain("lib/index.js");
   });
 
   it("Summe wird ohne Groß-/Kleinschreibung nicht aufgeweicht: Großbuchstaben passen nicht", () => {
@@ -98,58 +99,86 @@ describe("Abend 26 (1): isSafeRelPath", () => {
 });
 
 describe("Abend 26 (1): Download-Adresse", () => {
+  const de = texts("de");
   it("die Ziele sind die des Loaders", () => {
     expect([...DOWNLOAD_TARGETS]).toEqual([...NATIVE_TARGETS]);
   });
 
   it("fester Host und Pfad, Tag gleich Manifest-Version ohne v", () => {
-    expect(nativeAssetUrl("0.2.0", "darwin-arm64")).toBe(
+    expect(nativeAssetUrl("0.2.0", "darwin-arm64", de)).toBe(
       "https://github.com/nyko073006/glasscockpit/releases/download/0.2.0/glasscockpit-native-darwin-arm64.zip",
     );
-    expect(nativeAssetName("darwin-x64")).toBe("glasscockpit-native-darwin-x64.zip");
+    expect(nativeAssetName("darwin-x64", de)).toBe("glasscockpit-native-darwin-x64.zip");
   });
 
   it("Version und Ziel werden geprüft, nichts wird in die Adresse eingeschleust", () => {
     for (const v of ["", "v0.2.0", "0.2", "0.2.0/../x", "0.2.0?x=1", "1.0.0-beta", " 0.2.0"]) {
-      expect(() => nativeAssetUrl(v, "darwin-arm64"), v).toThrow();
+      expect(() => nativeAssetUrl(v, "darwin-arm64", de), v).toThrow();
     }
-    expect(() => nativeAssetUrl("0.2.0", "linux-x64")).toThrow();
-    expect(() => nativeAssetUrl("0.2.0", "darwin-arm64/../x")).toThrow();
+    expect(() => nativeAssetUrl("0.2.0", "linux-x64", de)).toThrow();
+    expect(() => nativeAssetUrl("0.2.0", "darwin-arm64/../x", de)).toThrow();
+  });
+});
+
+describe("Abend 46 (5): Texte der Binär-Einstellung auf Englisch", () => {
+  const en = texts("en");
+  it("Fehler bei Version und Ziel der Adresse sind zweisprachig", () => {
+    expect(() => nativeAssetUrl("0.5.0-beta", "darwin-arm64", en)).toThrow('Invalid version for the download: "0.5.0-beta"');
+    expect(() => nativeAssetUrl("0.5.0-beta", "darwin-arm64", texts("de"))).toThrow('Ungültige Version für den Download: "0.5.0-beta"');
+    expect(() => nativeAssetName("linux-x64", en)).toThrow("Unknown target: linux-x64");
+    expect(() => nativeAssetName("linux-x64", texts("de"))).toThrow("Unbekanntes Ziel: linux-x64");
+  });
+
+  it("Status, Hinweis und Meldungen kommen aus der Tabelle der Sprache", () => {
+    expect(nativeStatusText(true, "darwin-arm64", en)).toBe("Binaries present for darwin-arm64.");
+    expect(nativeStatusText(false, "win32-x64", en)).toBe("Binaries missing for win32-x64.");
+    expect(nativeDownloadHint("darwin", "0.3.9", en)).toContain("for this Mac once from github.com/nyko073006/glasscockpit (release 0.3.9)");
+    expect(nativeDownloadHint("win32", "0.3.9", en)).toContain("for this PC once");
+    expect(nativeDownloadHint("win32", "0.3.9", en)).not.toContain("Mac");
+    expect(downloadDoneText(7, "win32", true, en)).toBe("Binaries downloaded (7 files). Restart Obsidian for them to take effect.");
+    expect(downloadDoneText(7, "darwin", true, en)).toBe("Binaries downloaded (7 files). New sessions can start now.");
   });
 });
 
 describe("Abend 26 (5): Statuszeile der Einstellungen", () => {
   it("nennt Ziel und Zustand", () => {
-    expect(nativeStatusText(true, "darwin-arm64")).toBe("Binärdateien vorhanden für darwin-arm64.");
-    expect(nativeStatusText(false, "darwin-x64")).toBe("Binärdateien fehlen für darwin-x64.");
+    expect(nativeStatusText(true, "darwin-arm64", texts("de"))).toBe("Binärdateien vorhanden für darwin-arm64.");
+    expect(nativeStatusText(false, "darwin-x64", texts("de"))).toBe("Binärdateien fehlen für darwin-x64.");
   });
 });
 
 describe("Abend 40 (3): zipListingProblem", () => {
   it("Listing von tar.exe mit CRLF, Ordnern mit Schrägstrich und leeren Zeilen ist in Ordnung", () => {
-    expect(zipListingProblem("lib/\r\nlib/index.js\r\nprebuilds/win32-x64/conpty.node\r\n")).toBeNull();
-    expect(zipListingProblem("lib/\nlib/index.js\n\n")).toBeNull();
-    expect(zipListingProblem("")).toBeNull();
+    expect(zipListingProblem("lib/\r\nlib/index.js\r\nprebuilds/win32-x64/conpty.node\r\n", texts("de"))).toBeNull();
+    expect(zipListingProblem("lib/\nlib/index.js\n\n", texts("de"))).toBeNull();
+    expect(zipListingProblem("", texts("de"))).toBeNull();
   });
 
   it("./, .., absolut und Laufwerk scheitern mit dem Namen als JSON", () => {
     for (const name of ["./lib/index.js", "../x", "/abs", "C:\\x"]) {
-      expect(zipListingProblem(`${name}\n`), name).toBe(`Unzulässiger Pfad im ZIP: ${JSON.stringify(name)}`);
-      expect(zipListingProblem(`lib/index.js\r\n${name}\r\n`), name).toBe(`Unzulässiger Pfad im ZIP: ${JSON.stringify(name)}`);
+      expect(zipListingProblem(`${name}\n`, texts("de"))?.message, name).toBe(`Unzulässiger Pfad im ZIP: ${JSON.stringify(name)}`);
+      expect(zipListingProblem(`lib/index.js\r\n${name}\r\n`, texts("de"))?.message, name).toBe(`Unzulässiger Pfad im ZIP: ${JSON.stringify(name)}`);
     }
   });
 
   it("Laufwerk mit Schrägstrich, Laufwerk ohne Trenner und NTFS-Datenstrom scheitern: kein Doppelpunkt im Namen", () => {
     for (const name of ["C:/Windows/x", "C:x", "lib/index.js:s", "C:/", "c:/windows/"]) {
-      expect(zipListingProblem(`${name}\n`), name).toBe(`Unzulässiger Pfad im ZIP: ${JSON.stringify(name)}`);
-      expect(zipListingProblem(`lib/index.js\r\n${name}\r\n`), name).toBe(`Unzulässiger Pfad im ZIP: ${JSON.stringify(name)}`);
+      expect(zipListingProblem(`${name}\n`, texts("de"))?.message, name).toBe(`Unzulässiger Pfad im ZIP: ${JSON.stringify(name)}`);
+      expect(zipListingProblem(`lib/index.js\r\n${name}\r\n`, texts("de"))?.message, name).toBe(`Unzulässiger Pfad im ZIP: ${JSON.stringify(name)}`);
     }
   });
 
   it("der erste Verstoß wird genannt, auch hinter gültigen Zeilen und bei Ordnern", () => {
-    expect(zipListingProblem("lib/\n../a\n/b\n")).toBe('Unzulässiger Pfad im ZIP: "../a"');
-    expect(zipListingProblem("lib/\n../\n")).toBe('Unzulässiger Pfad im ZIP: "../"');
-    expect(zipListingProblem("a//b\n")).toBe('Unzulässiger Pfad im ZIP: "a//b"');
+    expect(zipListingProblem("lib/\n../a\n/b\n", texts("de"))?.message).toBe('Unzulässiger Pfad im ZIP: "../a"');
+    expect(zipListingProblem("lib/\n../\n", texts("de"))?.message).toBe('Unzulässiger Pfad im ZIP: "../"');
+    expect(zipListingProblem("a//b\n", texts("de"))?.message).toBe('Unzulässiger Pfad im ZIP: "a//b"');
+  });
+});
+
+describe("Abend 46 (5): zipListingProblem auf Englisch", () => {
+  it("der Grund kommt aus der Tabelle der Sprache", () => {
+    expect(zipListingProblem("lib/\n../a\n", texts("en"))?.message).toBe('Invalid path in the ZIP: "../a"');
+    expect(zipListingProblem("lib/\n../a\n", texts("de"))?.message).toBe('Unzulässiger Pfad im ZIP: "../a"');
   });
 });
 
@@ -159,8 +188,8 @@ describe("Abend 40 (3): Texte der Binär-Einstellung", () => {
     "Der Knopf lädt einmalig die Dateien für diesen Mac von github.com/nyko073006/glasscockpit (Release 0.3.9) und prüft sie gegen feste SHA256-Summen im Plugin. Nichts anderes wird geladen.";
 
   it("darwin: der alte Text; win32: derselbe mit „für diesen PC“", () => {
-    expect(nativeDownloadHint("darwin", "0.3.9")).toBe(MAC);
-    const win = nativeDownloadHint("win32", "0.3.9");
+    expect(nativeDownloadHint("darwin", "0.3.9", texts("de"))).toBe(MAC);
+    const win = nativeDownloadHint("win32", "0.3.9", texts("de"));
     expect(win).toBe(MAC.replace("für diesen Mac", "für diesen PC"));
     expect(win).toContain("für diesen PC");
     expect(win).not.toContain("Mac");
@@ -169,9 +198,9 @@ describe("Abend 40 (3): Texte der Binär-Einstellung", () => {
   it("downloadDoneText: nur Windows mit schon geladenem node-pty verlangt den Neustart", () => {
     const neu = "Binärdateien geladen (7 Dateien). Neue Sitzungen starten jetzt.";
     const neustart = "Binärdateien geladen (7 Dateien). Obsidian neu starten, damit sie gelten.";
-    expect(downloadDoneText(7, "darwin", false)).toBe(neu);
-    expect(downloadDoneText(7, "darwin", true)).toBe(neu);
-    expect(downloadDoneText(7, "win32", false)).toBe(neu);
-    expect(downloadDoneText(7, "win32", true)).toBe(neustart);
+    expect(downloadDoneText(7, "darwin", false, texts("de"))).toBe(neu);
+    expect(downloadDoneText(7, "darwin", true, texts("de"))).toBe(neu);
+    expect(downloadDoneText(7, "win32", false, texts("de"))).toBe(neu);
+    expect(downloadDoneText(7, "win32", true, texts("de"))).toBe(neustart);
   });
 });

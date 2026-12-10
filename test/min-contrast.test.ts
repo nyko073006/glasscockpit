@@ -5,6 +5,10 @@ import { DEFAULT_MIN_CONTRAST } from "../src/core/constants";
 import { DEFAULT_SETTINGS, parseSettings, validateSetting } from "../src/core/settings";
 import { changedXtermOptions, xtermOptions } from "../src/core/terminal-options";
 import { ROOT } from "./helpers/files";
+import { texts, type Reason } from "../src/core/i18n";
+import { settingsTabSource } from "./helpers/settings-source";
+
+const grund = (r: Reason | null) => r?.(texts("de")) ?? null;
 
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 
@@ -16,13 +20,13 @@ describe("Mindestkontrast im Terminal (Abend 26c)", () => {
     expect(parseSettings(undefined).settings.minimumContrast).toBe(4.5);
   });
   it("Bereich 1 bis 21, Dezimalwerte erlaubt, sonst Grund", () => {
-    expect(validateSetting("minimumContrast", 1)).toBeNull();
-    expect(validateSetting("minimumContrast", 21)).toBeNull();
-    expect(validateSetting("minimumContrast", 4.5)).toBeNull();
-    expect(validateSetting("minimumContrast", 0.9)).toBe("Zahl von 1 bis 21");
-    expect(validateSetting("minimumContrast", 21.1)).toBe("Zahl von 1 bis 21");
-    expect(validateSetting("minimumContrast", NaN)).not.toBeNull();
-    expect(validateSetting("minimumContrast", "4.5")).not.toBeNull();
+    expect(grund(validateSetting("minimumContrast", 1))).toBeNull();
+    expect(grund(validateSetting("minimumContrast", 21))).toBeNull();
+    expect(grund(validateSetting("minimumContrast", 4.5))).toBeNull();
+    expect(grund(validateSetting("minimumContrast", 0.9))).toBe("Zahl von 1 bis 21");
+    expect(grund(validateSetting("minimumContrast", 21.1))).toBe("Zahl von 1 bis 21");
+    expect(grund(validateSetting("minimumContrast", NaN))).not.toBeNull();
+    expect(grund(validateSetting("minimumContrast", "4.5"))).not.toBeNull();
   });
   it("beim Laden: Dezimalwert bleibt, außerhalb wird geklemmt, Unfug meldet invalid", () => {
     expect(parseSettings({ minimumContrast: 7.25 }).settings.minimumContrast).toBe(7.25);
@@ -48,6 +52,6 @@ describe("Mindestkontrast im Terminal (Abend 26c)", () => {
     expect(pane).toMatch(/Object\.assign\(this\.term\.options, changedXtermOptions\(this\.term\.options, options\)\)/);
     const view = read("src/host/terminal-view.ts");
     expect(view).toMatch(/const \{ fontSize, scrollback, minimumContrast \} = this\.deps\.settings\(\);\s*return \{ fontSize, scrollback, minimumContrast \};/);
-    expect(read("src/host/settings-tab.ts")).toMatch(/numberField\(\s*"minimumContrast", "Mindestkontrast im Terminal"/);
+    expect(settingsTabSource()).toMatch(/numberField\(\s*"minimumContrast", "Mindestkontrast im Terminal"/);
   });
 });

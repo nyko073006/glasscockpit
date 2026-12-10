@@ -1,9 +1,9 @@
 {
   "name": "glasscockpit",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "Run Claude Code sessions as terminal views with a cockpit dashboard.",
+  "description": "Run Claude Code, Codex, and custom commands in terminal tabs with a cockpit dashboard.",
   "author": "nyko073006",
   "engines": {
     "node": ">=22.18.0"
@@ -20,7 +20,8 @@
     "release": "node scripts/release.mjs",
     "export-public": "node scripts/export-public.mjs",
     "third-party": "node scripts/third-party.mjs",
-    "native-checksums": "node scripts/native-checksums.mjs"
+    "native-checksums": "node scripts/native-checksums.mjs",
+    "i18n:baseline": "node scripts/i18n-baseline.mjs"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "6.20.3",
@@ -30,6 +31,8 @@
     "@types/ws": "8.18.2",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
+    "acorn": "8.19.0",
+    "acorn-walk": "8.3.5",
     "esbuild": "0.28.2",
     "happy-dom": "20.14.5",
     "obsidian": "1.13.1",

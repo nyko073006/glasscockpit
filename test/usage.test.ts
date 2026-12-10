@@ -1,3 +1,4 @@
+import { en } from "../src/core/texts/en";
 import { describe, expect, it } from "vitest";
 import {
   dropDeadFiveHour, formatAge, formatRemaining, localDayStart, localDayString, outputTokensToday, parseUsageSnapshot, splitComplete,
@@ -65,6 +66,15 @@ describe("usageView", () => {
       ...(five ? { five_hour: fenster(five) } : {}),
       ...(week ? { seven_day: fenster(week) } : {}),
     },
+  });
+  it("formatiert denselben Stand in der gewählten Sprache", () => {
+    const snapshot = snap(NOW_S - 120, [30, NOW_S + 62], [50, NOW_S]);
+    const view = usageView(snapshot, NOW.getTime(), en);
+    expect(view.ageText).toBe("2 min ago");
+    expect(view.rows.map(r => [r.label, r.text])).toEqual([
+      ["5 hours", "30% · Resets in 1 min"],
+      ["Week", "reset, new data after the next response"],
+    ]);
   });
   it("Prozent gerundet und Restzeit bis resets_at, 5 Stunden vor Woche", () => {
     const v = usageView(snap(NOW_S - 30, [23.5, NOW_S + 2 * 3600 + 14 * 60], [41.2, NOW_S + 3 * 86400 + 4 * 3600]), NOW.getTime());

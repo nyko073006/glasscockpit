@@ -1,6 +1,7 @@
+import { texts, type Language } from "../core/i18n";
 import { EFFORT_STEPS } from "../core/constants";
 import type { EffortStep } from "../core/effort";
-import { leverKeyStep, leverMarks, leverValueText, pointerPosition, positionStep, stepPosition } from "../core/effort-lever";
+import { effortLabel, leverKeyStep, leverMarks, leverValueText, pointerPosition, positionStep, stepPosition } from "../core/effort-lever";
 import type { PopoutWindow } from "./popout-window";
 
 /**
@@ -15,6 +16,7 @@ import type { PopoutWindow } from "./popout-window";
  */
 export interface EffortLeverOptions {
   doc: Document;
+  language?: Language;
   /** Der Schieber wird hier eingehängt (Inhalt des Feldes `effort`). */
   host: HTMLElement;
   /** Eine andere Stufe wurde gewählt (loslassen, Klick auf die Beschriftung, Taste). */
@@ -24,12 +26,14 @@ export interface EffortLeverOptions {
 export interface EffortLever {
   /** Stand von außen (Feed): setzt Griff und Anzeige, außer der Griff wird gerade gezogen (dann gilt der Stand beim Loslassen als alte Stufe). */
   show(step: EffortStep): void;
+  setLanguage(language: Language): void;
   /** Der Schieber selbst (der Slider). */
   readonly el: HTMLElement;
 }
 
 export function mountEffortLever(opts: EffortLeverOptions): EffortLever {
   const { doc } = opts;
+  let t = texts(opts.language ?? "de");
   const make = (tag: string, cls: string, text?: string): HTMLElement => {
     const e = (doc.win as PopoutWindow).createFragment().createEl(tag as keyof HTMLElementTagNameMap, { cls });
     if (text !== undefined) e.textContent = text;
@@ -39,7 +43,7 @@ export function mountEffortLever(opts: EffortLeverOptions): EffortLever {
   const lever = make("div", "cockpit-effort-lever");
   lever.setAttribute("role", "slider");
   lever.setAttribute("tabindex", "0");
-  lever.setAttribute("aria-label", "Effort der nächsten Sitzung");
+  lever.setAttribute("aria-label", t["cockpit.effortLabel"]);
   lever.setAttribute("aria-orientation", "vertical");
   lever.setAttribute("aria-valuemin", "0");
   lever.setAttribute("aria-valuemax", String(EFFORT_STEPS.length - 1));
@@ -51,7 +55,7 @@ export function mountEffortLever(opts: EffortLeverOptions): EffortLever {
   for (const m of leverMarks()) {
     const tick = make("div", "cockpit-effort-tick");
     tick.style.setProperty("--pos", String(m.position));
-    const label = make("div", "cockpit-effort-mark", m.step);
+    const label = make("div", "cockpit-effort-mark", effortLabel(m.step, t));
     label.dataset.step = m.step;
     label.style.setProperty("--pos", String(m.position));
     label.addEventListener("click", () => choose(m.step));
@@ -77,7 +81,7 @@ export function mountEffortLever(opts: EffortLeverOptions): EffortLever {
     placeKnob(stepPosition(step));
     markOn(step);
     lever.setAttribute("aria-valuenow", String(EFFORT_STEPS.indexOf(step)));
-    lever.setAttribute("aria-valuetext", leverValueText(step));
+    lever.setAttribute("aria-valuetext", leverValueText(step, t));
     lever.dataset.step = step;
   }
 
@@ -158,6 +162,12 @@ export function mountEffortLever(opts: EffortLeverOptions): EffortLever {
 
   return {
     el: lever,
+    setLanguage(language: Language): void {
+      t = texts(language);
+      lever.setAttribute("aria-label", t["cockpit.effortLabel"]);
+      for (const [step, mark] of marks) mark.textContent = effortLabel(step, t);
+      if (committed !== null) lever.setAttribute("aria-valuetext", leverValueText(committed, t));
+    },
     show(step: EffortStep): void {
       committed = step;
       if (dragging === null) render(step);

@@ -125,7 +125,7 @@ describe("todayView", () => {
       input({
         briefing: [point("a"), point("b")],
         briefingDone: ["b"],
-        reminders: [reminder("r1", "09.11.")],
+        reminders: [reminder("r1", "2026-11-09")],
         remindersDone: [
           { id: "fremd", name: "Erledigte Erinnerung" },
           { id: "r1", name: "Erinnerung r1" },
@@ -134,10 +134,10 @@ describe("todayView", () => {
       }),
     );
     expect(view.open).toEqual([
-      { kind: "source", text: "Briefing" },
+      { kind: "source", source: "briefing" },
       { kind: "briefing", key: "a", text: "A", done: false, locked: false },
-      { kind: "source", text: "Erinnerungen" },
-      { kind: "reminder", id: "r1", text: "Erinnerung r1", done: false, since: "09.11." },
+      { kind: "source", source: "reminders" },
+      { kind: "reminder", id: "r1", text: "Erinnerung r1", done: false, since: "2026-11-09" },
       { kind: "heading", text: "Heute", level: 2 },
       { kind: "task", line: 1, text: "Offen", done: false, depth: 0 },
     ]);

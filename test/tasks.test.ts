@@ -1,3 +1,4 @@
+import { de } from "../src/core/texts/de";
 import { describe, expect, it } from "vitest";
 import { TASKS_TEMPLATE, displayText, parentFolders, taskRows, textParts, toggleTask } from "../src/core/tasks";
 
@@ -7,7 +8,7 @@ const ok = (r: ReturnType<typeof toggleTask>) => {
 };
 const fail = (r: ReturnType<typeof toggleTask>) => {
   if (r.ok) throw new Error("erwartet Fehler");
-  return r.reason;
+  return de[r.reason];
 };
 
 describe("toggleTask: Umschalten", () => {
@@ -120,29 +121,29 @@ describe("toggleTask: verschobene Zeilen", () => {
 
 describe("toggleTask: erwarteter Zustand (Abend 29)", () => {
   it("erwartet offen, die Zeile ist schon erledigt: abgelehnt, nichts zu schreiben", () => {
-    expect(toggleTask("- [x] A\n", 0, "A", false)).toEqual({ ok: false, reason: "Aufgabe ist schon abgehakt" });
+    expect(toggleTask("- [x] A\n", 0, "A", false)).toEqual({ ok: false, reason: "today.alreadyDone" });
   });
 
   it("erwartet erledigt, die Zeile ist schon offen: abgelehnt, nichts zu schreiben", () => {
-    expect(toggleTask("- [ ] A\n", 0, "A", true)).toEqual({ ok: false, reason: "Aufgabe ist schon offen" });
+    expect(toggleTask("- [ ] A\n", 0, "A", true)).toEqual({ ok: false, reason: "today.alreadyOpen" });
   });
 
   it.each(["x", "X", "/", "-"])("Zeichen %j in der Box gilt als erledigt (wie in der Anzeige): offen erwartet wird abgelehnt, erledigt erwartet geschaltet", (mark) => {
     const inhalt = `- [${mark}] A\n`;
-    expect(toggleTask(inhalt, 0, "A", false)).toEqual({ ok: false, reason: "Aufgabe ist schon abgehakt" });
+    expect(toggleTask(inhalt, 0, "A", false)).toEqual({ ok: false, reason: "today.alreadyDone" });
     expect(ok(toggleTask(inhalt, 0, "A", true))).toEqual({ ok: true, content: "- [ ] A\n", done: false });
   });
 
   it("gilt auch, wenn die Aufgabe verschoben ist und erst die Fenstersuche sie findet", () => {
-    expect(toggleTask("x\ny\n- [x] B\n", 0, "B", false)).toEqual({ ok: false, reason: "Aufgabe ist schon abgehakt" });
-    expect(toggleTask("x\ny\n- [ ] B\n", 0, "B", true)).toEqual({ ok: false, reason: "Aufgabe ist schon offen" });
+    expect(toggleTask("x\ny\n- [x] B\n", 0, "B", false)).toEqual({ ok: false, reason: "today.alreadyDone" });
+    expect(toggleTask("x\ny\n- [ ] B\n", 0, "B", true)).toEqual({ ok: false, reason: "today.alreadyOpen" });
     expect(ok(toggleTask("x\ny\n- [x] B\n", 0, "B", true)).content).toBe("x\ny\n- [ ] B\n");
   });
 
   it("zweiter Klick mit der alten Anzeige kippt die Aufgabe nicht zurück", () => {
     const erst = ok(toggleTask("- [ ] A\n", 0, "A", false));
     expect(erst.content).toBe("- [x] A\n");
-    expect(toggleTask(erst.content, 0, "A", false)).toEqual({ ok: false, reason: "Aufgabe ist schon abgehakt" });
+    expect(toggleTask(erst.content, 0, "A", false)).toEqual({ ok: false, reason: "today.alreadyDone" });
   });
 
   it("andere Fehler haben Vorrang vor dem Zustand: fehlende Aufgabe bleibt „nicht gefunden“", () => {

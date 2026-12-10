@@ -7,6 +7,7 @@ import { hashTree } from "../scripts/lib/native-checksums";
 import { packRelease } from "../scripts/lib/release";
 import { NATIVE_CHECKSUMS } from "../src/core/native-checksums";
 import { nativeAssetName, verifyNative } from "../src/core/native-verify";
+import { texts } from "../src/core/i18n";
 import { nativeLayout } from "../src/core/shell";
 import { ROOT } from "./helpers/files";
 import { ON_WINDOWS } from "./helpers/platform";
@@ -164,7 +165,7 @@ describe.skipIf(ON_WINDOWS)("Abend 26 (3): Release-Assets für Store, BRAT und D
   it("die Dateinamen der Native-ZIPs sind die, die das Plugin herunterlädt", () => {
     const wurzel = fakeWurzel();
     packRelease({ root: wurzel, ptyQuelle: PTY });
-    for (const t of ZIELE) expect(existsSync(join(wurzel, "dist", nativeAssetName(t))), t).toBe(true);
+    for (const t of ZIELE) expect(existsSync(join(wurzel, "dist", nativeAssetName(t, texts("de")))), t).toBe(true);
   });
 
   it("legt main.js, manifest.json und styles.css einzeln neben die ZIPs in dist/", () => {

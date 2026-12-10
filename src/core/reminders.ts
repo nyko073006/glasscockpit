@@ -1,3 +1,5 @@
+import { de } from "./texts/de";
+import type { Texts } from "./texts/en";
 import { REMINDERS_TIMEOUT_MS } from "./constants";
 
 /**
@@ -12,6 +14,8 @@ import { REMINDERS_TIMEOUT_MS } from "./constants";
 /** Feld- und Satztrenner der Skriptausgabe (ASCII 31 und 30), kommen in Namen praktisch nie vor. */
 const FS = String.fromCharCode(31);
 const RS = String.fromCharCode(30);
+
+export const REMINDERS_UNKNOWN_ERROR = "GLASSCOCKPIT_REMINDERS_UNKNOWN_ERROR";
 
 /**
  * Leseskript: alle offenen Erinnerungen aller Listen. Je Satz `id`, `name`, `liste`, `jahr`, `monat`, `tag`; ohne Fälligkeit
@@ -28,7 +32,7 @@ export const REMINDERS_LIST_SCRIPT = `on run
       set nms to name of (reminders of l whose completed is false)
       set ads to allday due date of (reminders of l whose completed is false)
       set dds to due date of (reminders of l whose completed is false)
-      if (count of ids) is not (count of nms) or (count of ids) is not (count of ads) or (count of ids) is not (count of dds) then error "Bestand hat sich während des Lesens geändert"
+      if (count of ids) is not (count of nms) or (count of ids) is not (count of ads) or (count of ids) is not (count of dds) then error "${de["today.changedWhileReading"]}"
       repeat with i from 1 to count of ids
         set d to item i of ads
         if d is missing value then set d to item i of dds
@@ -62,7 +66,7 @@ export interface Reminder {
 }
 
 export interface DueReminder extends Reminder {
-  /** „TT.MM.“ der Fälligkeit, nur bei überfälligen Einträgen, sonst null. */
+  /** „JJJJ-MM-TT“ der Fälligkeit, nur bei überfälligen Einträgen, sonst null. */
   since: string | null;
 }
 
@@ -113,7 +117,7 @@ export function dueReminders(all: Reminder[], today: string, opts: { lists: stri
   return all
     .filter((r) => (opts.overdue ? r.due <= today : r.due === today))
     .filter((r) => wanted.size === 0 || wanted.has(r.list.trim().toLowerCase()))
-    .map((r) => ({ ...r, since: r.due < today ? `${r.due.slice(8, 10)}.${r.due.slice(5, 7)}.` : null }))
+    .map((r) => ({ ...r, since: r.due < today ? r.due : null }))
     .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : a.name.localeCompare(b.name)));
 }
 
@@ -123,11 +127,12 @@ const ERROR_MAX = 160;
  * Kurztext für die Fehlerzeile der Karte: fehlender Zugriff (`(-1743)`, nur in Klammern, damit eine id mit dieser Ziffernfolge
  * nicht zählt), Zeitlimit, sonst erste Zeile.
  */
-export function reminderErrorText(message: string): string {
+export function reminderErrorText(message: string, t: Texts = de): string {
   if (message.includes("(-1743)")) {
-    return "Erinnerungen: Zugriff fehlt. Systemeinstellungen → Datenschutz & Sicherheit → Automation → Obsidian → Erinnerungen einschalten.";
+    return t["today.permission"];
   }
-  if (/killed|ETIMEDOUT|SIGTERM/.test(message)) return `Erinnerungen: keine Antwort nach ${REMINDERS_TIMEOUT_MS / 1000} s`;
-  const first = message.split(/\r?\n/)[0].trim();
-  return `Erinnerungen: ${first.slice(0, ERROR_MAX)}`;
+  if (/killed|ETIMEDOUT|SIGTERM/.test(message)) return t["today.timeout"](REMINDERS_TIMEOUT_MS / 1000);
+  if (message === REMINDERS_UNKNOWN_ERROR) return t["today.error"](t["today.unknown"]);
+  const first = message.split(/\r?\n/)[0].trim().replace(de["today.changedWhileReading"], () => t["today.changedWhileReading"]);
+  return t["today.error"](first.slice(0, ERROR_MAX));
 }

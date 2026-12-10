@@ -1,3 +1,5 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 import { PTY_FALLBACK_SIZE, SHELL_FALLBACK, WINDOWS_MIN_BUILD } from "./constants";
 import { joinPath, type Platform, system32Path } from "./platform-path";
 import type { Dimensions } from "./terminal-size";
@@ -40,12 +42,14 @@ export function buildShellSpawn(
   home: string,
   platform?: Platform,
   windows?: WindowsShellOptions,
+  t?: Texts,
 ): ShellSpawn | { error: string };
 export function buildShellSpawn(
   env: Record<string, string | undefined>,
   home: string,
   platform: Platform = "darwin",
   windows?: WindowsShellOptions,
+  t: Texts = texts("de"),
 ): ShellSpawn | { error: string } {
   const clean: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
@@ -57,7 +61,7 @@ export function buildShellSpawn(
   // „Als Pfad kopieren“ im Explorer liefert den Pfad in doppelten Anführungszeichen: ein umschließendes Paar fällt weg.
   const shell = (windows?.shell.trim() ?? "").replace(/^"(.*)"$/, "$1").trim();
   if (shell) {
-    if (!windows?.exists(shell)) return { error: `Shell nicht gefunden: ${shell}` };
+    if (!windows?.exists(shell)) return { error: t["main.launcher.noShell"](shell) };
     return { file: shell, args: [], cwd: home, env: clean };
   }
   // Nur pwsh.exe: ein pwsh.cmd gibt es nicht, und der Start könnte es nicht.
@@ -76,13 +80,13 @@ export function canResize(cols: number, rows: number): boolean {
   return Number.isFinite(cols) && Number.isFinite(rows) && cols > 0 && rows > 0;
 }
 
-export function sessionEndedLine(exitCode: number): string {
-  return `\r\n[Sitzung beendet, Exit ${exitCode}]\r\n`;
+export function sessionEndedLine(exitCode: number, t: Texts = texts("de")): string {
+  return t["dialog.exited"](exitCode);
 }
 
 /** Zeile für „Beenden“: kill entfernt die Abonnenten, onExit kommt nicht an. */
-export function stoppedLine(): string {
-  return "\r\n[Sitzung beendet. Tab-Menü → Neu starten]\r\n";
+export function stoppedLine(t: Texts = texts("de")): string {
+  return t["main.stopped"];
 }
 
 /** Text rot fürs Terminal, Zeilenenden als CRLF (convertEol ist aus). */
@@ -111,10 +115,10 @@ export interface NativeLayout {
  * sucht das Binary relativ unter prebuilds/. Wirft bei allem außer macOS und Windows, jeweils arm64/x64, statt
  * einen Pfad zu erfinden, den es nicht gibt.
  */
-export function nativeLayout(platform: string, arch: string): NativeLayout {
+export function nativeLayout(platform: string, arch: string, t: Texts = texts("de")): NativeLayout {
   const target = `${platform}-${arch}`;
   if (!(NATIVE_TARGETS as readonly string[]).includes(target)) {
-    throw new Error(`Glasscockpit unterstützt nur macOS und Windows, jeweils arm64 und x64 (hier: ${target}).`);
+    throw new Error(t["main.load.unsupported"](target));
   }
   const prebuilds = `prebuilds/${target}`;
   if (platform === "win32") {
@@ -136,8 +140,8 @@ export function nativeLayout(platform: string, arch: string): NativeLayout {
  * vaultBasePath, also als Langname (kann Leerzeichen, Umlaute und Klammern enthalten), manifest.dir trägt aber
  * Schrägstriche; daraus wird ein reiner Windows-Pfad. Wirft wie nativeLayout.
  */
-export function nativePaths(pluginDir: string, platform: string, arch: string): NativePaths {
-  const layout = nativeLayout(platform, arch);
+export function nativePaths(pluginDir: string, platform: string, arch: string, t: Texts = texts("de")): NativePaths {
+  const layout = nativeLayout(platform, arch, t);
   const os = platform === "win32" ? "win32" : "darwin";
   const nativeDir = joinPath(os, pluginDir, "native");
   const targetDir = joinPath(os, nativeDir, layout.target);
@@ -157,11 +161,11 @@ export function nativePaths(pluginDir: string, platform: string, arch: string): 
  * als dritte Zahl aus os.release(); darunter fiele node-pty auf winpty zurück, das nicht mitkommt. Ohne lesbare Nummer
  * steht der Rohtext in der Meldung. Das Release reicht der Host herein (src/core liest os.release() nie).
  */
-export function windowsBuildProblem(osRelease: string): string | null {
+export function windowsBuildProblem(osRelease: string, t: Texts = texts("de")): string | null {
   const treffer = /(\d+)\.(\d+)\.(\d+)/.exec(osRelease);
   const build = treffer ? parseInt(treffer[3], 10) : null;
   if (build !== null && build >= WINDOWS_MIN_BUILD) return null;
-  return `Glasscockpit braucht unter Windows mindestens Windows 10 Version 1903 (hier: ${build === null ? osRelease : `Build ${build}`}).`;
+  return t["main.load.windowsVersion"](build === null ? osRelease : `Build ${build}`);
 }
 
 /** Zusatzoptionen für pty.spawn: Unter Windows die mitgelieferte ConPTY-DLL (conpty/conpty.dll), sonst nichts. */

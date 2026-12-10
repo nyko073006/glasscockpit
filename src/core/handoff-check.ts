@@ -1,5 +1,7 @@
 // Übergabe-Lampe: reine Bewertung, ob Handoff, Daily Note und Git für /clear bereit sind.
 // Kein Zugriff auf Dateien oder Git: der Host liefert die Eingaben (src/host/handoff-check.ts).
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 import { posix, win32 } from "node:path";
 import { beginntMit } from "./transcript-code";
 /** Git-Stand des Startordners: none = kein Repo, unknown = Fehler oder Zeitlimit. */
@@ -16,11 +18,18 @@ export interface HandoffCheckInput {
   git: GitClean;
 }
 
-export interface HandoffCheck { tone: "green" | "red" | "gray"; gaps: string[]; lines: string[]; tooltip: string }
+export interface HandoffCheck {
+  /** Der Host behält die Messwerte für einen Sprachwechsel ohne erneute Git- oder Dateiabfrage. */
+  input?: HandoffCheckInput;
+  tone: "green" | "red" | "gray";
+  gaps: string[];
+  lines: string[];
+  tooltip: string;
+}
 
-export const NO_SESSION_CHECK: HandoffCheck = {
-  tone: "gray", gaps: [], lines: ["Keine aktive Sitzung."], tooltip: "Übergabe: keine aktive Sitzung",
-};
+export function noSessionCheck(t: Texts): HandoffCheck {
+  return { tone: "gray", gaps: [], lines: [t["cockpit.handoff.noSession"]], tooltip: t["cockpit.handoff.noSessionTip"] };
+}
 
 function istWindowsPfad(p: string): boolean {
   return /^[A-Za-z]:/.test(p) || p.startsWith("\\\\");
@@ -73,30 +82,30 @@ function geaendert(mtime: number, start: number | null): boolean {
   return start === null || mtime > start;
 }
 
-export function evaluateHandoffCheck(i: HandoffCheckInput): HandoffCheck {
+export function evaluateHandoffCheck(i: HandoffCheckInput, t: Texts = texts("de")): HandoffCheck {
   if (!i.hasBlock) {
-    return { tone: "gray", gaps: [], lines: ["Kein Handoff-Block in dieser Sitzung."], tooltip: "Übergabe: kein Handoff-Block" };
+    return { tone: "gray", gaps: [], lines: [t["cockpit.handoff.noBlock"]], tooltip: t["cockpit.handoff.noBlockTip"] };
   }
   const lines: string[] = [];
-  if (i.handoffPath === null) lines.push("✗ Handoff-Pfad im Block nicht lesbar");
-  else if (i.handoffMtimeMs === null) lines.push(`✗ Handoff-Datei fehlt: ${i.handoffPath}`);
-  else if (!geaendert(i.handoffMtimeMs, i.startedAtMs)) lines.push("✗ Handoff seit Sitzungsstart nicht geändert");
-  else lines.push(`✓ Handoff geschrieben: ${dateiname(i.handoffPath)}`);
+  if (i.handoffPath === null) lines.push(t["cockpit.handoff.noPath"]);
+  else if (i.handoffMtimeMs === null) lines.push(t["cockpit.handoff.noFile"](i.handoffPath));
+  else if (!geaendert(i.handoffMtimeMs, i.startedAtMs)) lines.push(t["cockpit.handoff.oldFile"]);
+  else lines.push(t["cockpit.handoff.written"](dateiname(i.handoffPath)));
 
-  if (i.dailyUnset) lines.push("✗ Daily-Ordner nicht eingerichtet");
-  else if (i.dailyMtimeMs === null) lines.push("✗ Daily Note von heute fehlt");
-  else if (!geaendert(i.dailyMtimeMs, i.startedAtMs)) lines.push("✗ Daily Note seit Sitzungsstart nicht geändert");
-  else lines.push("✓ Daily Note von heute geschrieben");
+  if (i.dailyUnset) lines.push(t["cockpit.handoff.noDailyDir"]);
+  else if (i.dailyMtimeMs === null) lines.push(t["cockpit.handoff.noDaily"]);
+  else if (!geaendert(i.dailyMtimeMs, i.startedAtMs)) lines.push(t["cockpit.handoff.oldDaily"]);
+  else lines.push(t["cockpit.handoff.wroteDaily"]);
 
-  if (i.git === "dirty") lines.push("✗ Ungesicherte Änderungen im Startordner");
-  else if (i.git === "unknown") lines.push("✗ Git-Status nicht lesbar");
-  else if (i.git === "none") lines.push("✓ Kein Git-Repo im Startordner");
-  else lines.push("✓ Git sauber");
+  if (i.git === "dirty") lines.push(t["cockpit.handoff.dirty"]);
+  else if (i.git === "unknown") lines.push(t["cockpit.handoff.unknown"]);
+  else if (i.git === "none") lines.push(t["cockpit.handoff.noRepo"]);
+  else lines.push(t["cockpit.handoff.clean"]);
 
   const gaps = lines.filter((l) => l.startsWith("✗ ")).map((l) => l.slice(2));
-  if (gaps.length === 0) return { tone: "green", gaps, lines, tooltip: "Übergabe: bereit für /clear" };
-  const n = gaps.length === 1 ? "1 Lücke" : `${gaps.length} Lücken`;
-  return { tone: "red", gaps, lines, tooltip: `Übergabe: ${n}\n${gaps.join("\n")}` };
+  if (gaps.length === 0) return { tone: "green", gaps, lines, tooltip: t["cockpit.handoff.ready"] };
+  const n = gaps.length === 1 ? t["cockpit.handoff.oneGap"] : t["cockpit.handoff.manyGaps"](String(gaps.length));
+  return { tone: "red", gaps, lines, tooltip: t["cockpit.handoff.gaps"](n, gaps.join("\n")) };
 }
 
 /** Lücken für die Rückfrage vor /clear: nur bei eingeschalteter Prüfung und roter Lampe, sonst null. */

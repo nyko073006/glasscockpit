@@ -1,3 +1,6 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
+
 /**
  * „Nicht eingerichtet“ (Abend 21): Kein Vorgabewert setzt ein bestimmtes Vault voraus. Ein leerer Pfad (auch nur Leerzeichen)
  * schaltet die Funktion ab; sie liefert dann diesen Zustand statt eines Fehlers, und die Karte sagt, was einzustellen ist.
@@ -5,32 +8,28 @@
  * die Wurzel des ganzen Vaults.
  */
 
-/** Kurztext des Zustands. */
-export const UNSET_TEXT = "nicht eingerichtet";
-
 /** Einstellungen, die „nicht eingerichtet“ sein können, mit dem Namen auf der Einstellungsseite. */
-export const UNSET_SETTING_LABEL = {
-  projectsRoot: "Projektordner",
-  briefingsDir: "Briefing-Ordner",
-  inboxDir: "Inbox-Ordner",
-  hubsDir: "Projekt-Ordner (Vault)",
-  handoffsDir: "Handoff-Unterordner",
-  indexFile: "Index-Datei",
-  dailyDir: "Ordner der Daily Notes",
-  lintCommand: "Lint-Befehl",
-  radars: "Radare",
+const settingKeys = {
+  projectsRoot: "settings.projectsRoot.name",
+  briefingsDir: "settings.briefingsDir.name",
+  inboxDir: "settings.inboxDir.name",
+  hubsDir: "settings.hubsDir.name",
+  handoffsDir: "settings.handoffsDir.name",
+  indexFile: "settings.indexFile.name",
+  dailyDir: "settings.dailyDir.name",
+  lintCommand: "settings.lintCommand.name",
+  radars: "settings.group.radars",
 } as const;
 
-export type UnsetKey = keyof typeof UNSET_SETTING_LABEL;
-
+export type UnsetKey = keyof typeof settingKeys;
 /** Leer oder nur Leerzeichen. */
 export function isUnset(path: string): boolean {
   return path.trim() === "";
 }
 
 /** Hinweis für die Karte: welche Einstellung fehlt. */
-export function unsetHint(key: UnsetKey): string {
-  return `Nicht eingerichtet: Einstellung „${UNSET_SETTING_LABEL[key]}“ ausfüllen.`;
+export function unsetHint(key: UnsetKey, t: Texts = texts("de")): string {
+  return t["dashboard.unsetHint"](t[settingKeys[key]]);
 }
 
 /** Kürzel für die Lampe: die ersten zwei Buchstaben des Namens groß; ohne Namen „··“. */
@@ -48,8 +47,3 @@ export function radarShorts(names: string[]): string[] {
   const second = base.map((b, i) => (count(base, b) > 1 ? `${first(names[i])}${last(names[i])}` : b));
   return second.map((b, i) => (count(second, b) > 1 ? `${first(names[i])}${i + 1}` : b));
 }
-
-/** Text des Knopfes, der in die Einstellungen führt. */
-export const OPEN_SETTINGS_TEXT = "Einstellungen öffnen";
-/** Kurzfassung für kleine Felder; der volle Hinweis (welche Einstellung fehlt) steht im Tooltip und im Zoom. */
-export const UNSET_SHORT = "aus";

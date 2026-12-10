@@ -1,3 +1,4 @@
+import type { DialogLanguage } from "./dialog-language";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -23,7 +24,7 @@ import { IdeServer, pidAlive } from "./ide-server";
 
 export type MentionResult = "ok" | "off" | "no-selection" | "no-client";
 
-export interface IdeBridgeDeps {
+export interface IdeBridgeDeps extends DialogLanguage {
   /** Einstellungen, bei jeder Nutzung frisch gelesen. */
   settings: () => CockpitSettings;
   vaultBase: () => string | null;
@@ -118,6 +119,8 @@ export class IdeBridge {
         VIEW_TYPE_DIFF,
         (leaf) =>
           new DiffView(leaf, {
+            texts: this.deps.texts,
+            onTextChange: this.deps.onTextChange,
             lookup: (id) => this.diff.request(id),
             decide: (id, decision) => void this.diff.decide(id, decision),
             closed: (id) => {

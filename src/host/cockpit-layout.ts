@@ -1,10 +1,11 @@
 import type { CockpitFeed, CockpitFeedActions } from "../core/cockpit-feed";
 import { DEFAULT_COCKPIT_CROP } from "../core/constants";
-import { OPEN_SETTINGS_TEXT, UNSET_SHORT, UNSET_TEXT } from "../core/unset";
+import { texts, type Language } from "../core/i18n";
 import {
-  type CardId, FIELDS, FIELD_TITLES, type FieldId, type FieldSettings, type FieldValues, PANELS, PANEL_TITLES,
+  type CardId, FIELDS, fieldTitle, type FieldId, type FieldSettings, type FieldValues, PANELS, panelTitle,
   IMAGE_H, IMAGE_W, type PanelGeometry, type PanelId, type PanelValues, type Instrument, type Tone, fieldValues, polygonCss, stagePlacement, viewAspect, viewRect, zoomTargets,
 } from "../core/cockpit-panels";
+import { effortLabel } from "../core/effort-lever";
 import type { EffortStep } from "../core/effort";
 import type { CockpitCrop } from "../core/settings";
 import { mountEffortLever } from "./effort-lever";
@@ -29,6 +30,7 @@ export interface CockpitLayoutOptions {
   cards: Record<CardId, HTMLElement>;
   /** Ansicht beim Aufbau (Vorgabe: zugeschnitten); später über `setCrop`. */
   crop?: CockpitCrop;
+  language?: Language;
   /** Vor dem Öffnen eines Zooms (das Briefing klappt dort auf). */
   onZoom?: (panel: PanelId) => void;
   /** Nach dem Schließen eines Zooms (der Aufrufer stellt zurück, was er für den Zoom geändert hat). */
@@ -49,6 +51,7 @@ export interface CockpitLayout {
   /** Offener Zoom einer neuen Fläche (Sitzungen, Ringe, Vault, Repos, Radare) oder null. */
   zoomedField(): FieldId | null;
   /** Wechselt zwischen zugeschnitten und voll, sofort; Zoom, Karten und Instrumente bleiben unberührt. */
+  setLanguage(language: Language): void;
   setCrop(mode: CockpitCrop): void;
   crop(): CockpitCrop;
   zoom(id: PanelId): void;
@@ -61,9 +64,6 @@ export interface CockpitLayout {
 /** Reihenfolge der Karten im Regal und im Zoom (Kopf, dann wie im Listen-Dashboard). */
 const CARD_ORDER: readonly CardId[] = ["pull", "briefing", "usage", "tasks", "skills", "research"];
 
-const CARD_TITLES: Record<CardId, string> = {
-  pull: "Pull", briefing: "Briefing", usage: "Usage", tasks: "Heute", skills: "Skills", research: "Research",
-};
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   // Obsidians createEl hängt an den Knoten, an dem es aufgerufen wird; das Fragment hält das Element, bis der Aufrufer es einhängt.
@@ -87,6 +87,8 @@ function place(e: HTMLElement, r: { x: number; y: number; w: number; h: number }
 
 export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
   const { doc, cards } = opts;
+  let language = opts.language ?? "de";
+  let t = texts(language);
 
   const root = el(doc, "div", "cockpit-stage-wrap");
   const win = el(doc, "div", "cockpit-window");
@@ -163,7 +165,7 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
     head.append(el(doc, "span", "cockpit-zoom-title", title));
     const close = el(doc, "button", "cockpit-zoom-close", "✕");
     close.setAttribute("type", "button");
-    close.setAttribute("aria-label", "Schließen");
+    close.setAttribute("aria-label", t["cockpit.close"]);
     close.addEventListener("click", () => closeZoom());
     head.append(close);
     const body = el(doc, "div", "cockpit-zoom-body");
@@ -176,13 +178,20 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
     panel.focus();
   }
 
+  function panelZoomTitle(id: PanelId): string {
+    const [target] = zoomTargets(id);
+    if (target === "pull") return panelTitle("lamp-pull", t);
+    if (target === "skills") return t["skills.title"];
+    return panelTitle(target, t);
+  }
+
   function zoom(id: PanelId): void {
     if (zoomId === id) return;
     const from = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
     closeZoom();
     opts.onZoom?.(id);
     const targets = zoomTargets(id);
-    openOverlay(PANEL_TITLES[id], targets.length === 1 ? CARD_TITLES[targets[0]] : PANEL_TITLES[id], (body) => {
+    openOverlay(panelTitle(id, t), panelZoomTitle(id), (body) => {
       for (const t of targets) body.append(cards[t]);
     });
     zoomId = id;
@@ -190,10 +199,10 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
   }
 
   function zoomField(id: FieldId): void {
-    if (fieldZoomId === id) return;
+    if (fieldZoomId === id || F(id).outer.hidden) return;
     const from = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
     closeZoom();
-    openOverlay(FIELD_TITLES[id], fieldZoomTitle(id), (body) => renderFieldZoom(id, body));
+    openOverlay(fieldTitle(id, t), fieldZoomTitle(id), (body) => renderFieldZoom(id, body));
     fieldZoomId = id;
     opener = from;
   }
@@ -205,7 +214,6 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
   const activate = (e: HTMLElement, id: PanelId) => {
     e.setAttribute("role", "button");
     e.setAttribute("tabindex", "0");
-    e.setAttribute("aria-label", `${PANEL_TITLES[id]} vergrößern`);
     e.addEventListener("click", () => zoom(id));
     e.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" || ev.key === " ") {
@@ -255,7 +263,6 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
     clipEl.style.setProperty("clip-path", polygonCss(g.polygon));
     const content = el(doc, "div", "cockpit-field-content");
     place(content, g.content);
-    if (g.id === "focus") content.setAttribute("lang", "de"); // Silbentrennung (CSS hyphens) braucht die Sprache
     if (g.circle) {
       const ring = el(doc, "div", "cockpit-ring");
       clipEl.append(ring);
@@ -271,27 +278,26 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
     F(id).outer.className = `cockpit-field cockpit-field-${id} cockpit-tone-${tone}${extra === "" ? "" : ` ${extra}`}`;
   };
   // Tooltip je Element aus genau einer Quelle: Obsidian zeigt aria-label als eigenen Tooltip (bricht bei \n um), der native
-  // title erscheint in Obsidian nicht verlässlich. label null heißt, das Feld setzt sein aria-label später selbst (mit Zahlen).
-  const makeButton = (id: FieldId, label: string | null, fn: () => void) => {
+  // title erscheint in Obsidian nicht verlässlich. updateLabels und der Feed setzen die zugänglichen Namen.
+  const makeButton = (id: FieldId, fn: () => void) => {
     const c = F(id).clip;
     c.setAttribute("role", "button");
     c.setAttribute("tabindex", "0");
-    if (label !== null) c.setAttribute("aria-label", label);
     press(c, fn);
   };
 
-  makeButton("radar", "Sitzungen vergrößern", () => zoomField("radar"));
-  makeButton("focus", "Briefing öffnen", () => actions?.openBriefing());
+  makeButton("radar", () => zoomField("radar"));
+  makeButton("focus", () => actions?.openBriefing());
 
-  makeButton("gaugeLeft", null, () => zoomField("gaugeLeft"));
-  makeButton("gaugeRight", null, () => zoomField("gaugeRight"));
-  makeButton("vault", "Vault vergrößern", () => zoomField("vault"));
-  makeButton("repos", "Repos vergrößern", () => zoomField("repos"));
-  makeButton("radars", "Radare vergrößern", () => zoomField("radars"));
+  makeButton("gaugeLeft", () => zoomField("gaugeLeft"));
+  makeButton("gaugeRight", () => zoomField("gaugeRight"));
+  makeButton("vault", () => zoomField("vault"));
+  makeButton("repos", () => zoomField("repos"));
+  makeButton("radars", () => zoomField("radars"));
   // Übergabe-Lampe (43j): Klick, Enter und Leertaste öffnen den Zoom; aria-label setzt das Update (Tooltip des Checks; kein title, siehe Tooltips).
-  makeButton("handoff", null, () => zoomField("handoff"));
+  makeButton("handoff", () => zoomField("handoff"));
   // Knauf des Schalthebels (a18e): grünes Plus, Klick, Enter und Leertaste öffnen den Dialog „Neue Sitzung“.
-  makeButton("newSession", "Neue Sitzung", () => actions?.newSession());
+  makeButton("newSession", () => actions?.newSession());
   F("newSession").content.replaceChildren(el(doc, "div", "cockpit-newsession-plus", "+"));
   // Kippschalter (Telegram, Ton): gleicher Aufbau, gleiche Klassen.
   // Das aria-label mit Zustand („Ton und Banner an“) setzt das Update, siehe makeButton.
@@ -307,7 +313,7 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
     return state;
   };
   const telegramState = makeSwitch("telegram", "TG", () => actions?.toggleTelegram());
-  const soundState = makeSwitch("sound", "TON", () => actions?.toggleSound());
+  const soundState = makeSwitch("sound", fieldTitle("sound", t).toUpperCase(), () => actions?.toggleSound());
 
   // Effort-Bildschirm (19e): ein Schieber statt der Knopfliste aus 19b. Der Griff wandert beim Ziehen frei und rastet beim Loslassen ein;
   // gemeldet wird erst dann, ein `setEffort` je Zug und nur bei geänderter Stufe (siehe `host/effort-lever.ts`). Anders als die Liste zeigt er die
@@ -318,11 +324,12 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
   const setEffortLook = (step: EffortStep) => {
     const tone = step === "aus" ? "gray" : "green";
     if (!F("effort").outer.classList.contains(`cockpit-tone-${tone}`)) setFieldTone("effort", tone);
-    F("effort").clip.setAttribute("aria-label", `Effort der nächsten Sitzung: ${step}`);
+    F("effort").clip.setAttribute("aria-label", `${t["cockpit.effortLabel"]}: ${effortLabel(step, t)}`);
   };
   const effortLever = mountEffortLever({
     doc,
     host: F("effort").content,
+    language,
     onSet: (step) => {
       setEffortLook(step);
       actions?.setEffort(step);
@@ -349,8 +356,13 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
   }
 
   function updateFeed(feed: CockpitFeed, settings: FieldSettings, now: number): void {
-    const v = fieldValues(feed, settings, now);
+    const v = fieldValues(feed, settings, now, language);
     current = v;
+    const hideClaude = !v.claudeControls;
+    for (const id of ["effort", "handoff", "gaugeLeft"] as const) {
+      F(id).outer.hidden = hideClaude;
+      if (hideClaude && fieldZoomId === id) closeZoom();
+    }
 
     redraw("radar", [v.radar.rows, v.radar.more], () => {
       const parts: HTMLElement[] = v.radar.rows.map((r) => {
@@ -380,12 +392,12 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
         return line;
       });
       if (v.focusHint !== null) {
-        const unset = el(doc, "div", "cockpit-focus-line cockpit-focus-unset", UNSET_TEXT);
+        const unset = el(doc, "div", "cockpit-focus-line cockpit-focus-unset", t["dashboard.unset"]);
         unset.setAttribute("aria-label", v.focusHint);
-        F("focus").content.replaceChildren(el(doc, "div", "cockpit-focus-head", "HEUTE DRAN"), unset);
+        F("focus").content.replaceChildren(el(doc, "div", "cockpit-focus-head", t["cockpit.focusHeading"]), unset);
         return;
       }
-      F("focus").content.replaceChildren(...(lines.length === 0 ? [] : [el(doc, "div", "cockpit-focus-head", "HEUTE DRAN"), ...lines]));
+      F("focus").content.replaceChildren(...(lines.length === 0 ? [] : [el(doc, "div", "cockpit-focus-head", t["cockpit.focusHeading"]), ...lines]));
     });
 
     ringUpdate("gaugeLeft", v.gaugeLeft, "CTX");
@@ -405,14 +417,15 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
 
     redraw("repos", [v.repos.big, v.repos.tone, v.repos.hint], () => {
       setFieldTone("repos", v.repos.tone);
-      F("repos").clip.setAttribute("aria-label", v.repos.hint === undefined ? "Repos vergrößern" : `Repos vergrößern: ${v.repos.hint}`);
-      F("repos").content.replaceChildren(el(doc, "div", "cockpit-field-title", "REPOS"), el(doc, "div", v.repos.big === UNSET_SHORT ? "cockpit-big cockpit-big-short" : "cockpit-big", v.repos.big));
+      const label = t["cockpit.enlarge"](fieldTitle("repos", t));
+      F("repos").clip.setAttribute("aria-label", v.repos.hint === undefined ? label : `${label}: ${v.repos.hint}`);
+      F("repos").content.replaceChildren(el(doc, "div", "cockpit-field-title", "REPOS"), el(doc, "div", v.repos.big === t["dashboard.unsetShort"] ? "cockpit-big cockpit-big-short" : "cockpit-big", v.repos.big));
     });
 
     redraw("radars", [v.radars.lamps.map((l) => [l.id, l.tone, l.short, l.label]), v.radars.hint], () => {
       if (v.radars.hint !== null) {
         // Kurz „aus“ in der Größe der Radar-Beschriftung; der volle Hinweis steht in aria-label und title.
-        const unset = el(doc, "div", "cockpit-radars-unset", UNSET_SHORT);
+        const unset = el(doc, "div", "cockpit-radars-unset", t["dashboard.unsetShort"]);
         unset.setAttribute("aria-label", v.radars.hint);
         unset.setAttribute("title", v.radars.hint);
         F("radars").content.replaceChildren(unset);
@@ -432,22 +445,22 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
     redraw("telegram", v.telegram.on, () => {
       setFieldTone("telegram", v.telegram.on ? "green" : "gray", v.telegram.on ? "cockpit-switch-on" : "");
       F("telegram").clip.setAttribute("aria-checked", String(v.telegram.on));
-      F("telegram").clip.setAttribute("aria-label", v.telegram.on ? "Telegram-Meldungen an" : "Telegram-Meldungen aus");
-      telegramState.textContent = v.telegram.on ? "AN" : "AUS";
+      F("telegram").clip.setAttribute("aria-label", v.telegram.on ? t["cockpit.telegramOn"] : t["cockpit.telegramOff"]);
+      telegramState.textContent = v.telegram.on ? t["cockpit.on"] : t["cockpit.off"];
     });
 
     redraw("sound", v.sound.on, () => {
       setFieldTone("sound", v.sound.on ? "green" : "gray", v.sound.on ? "cockpit-switch-on" : "");
       F("sound").clip.setAttribute("aria-checked", String(v.sound.on));
-      F("sound").clip.setAttribute("aria-label", v.sound.on ? "Ton und Banner an" : "Ton und Banner aus");
-      soundState.textContent = v.sound.on ? "AN" : "AUS";
+      F("sound").clip.setAttribute("aria-label", v.sound.on ? t["cockpit.soundOn"] : t["cockpit.soundOff"]);
+      soundState.textContent = v.sound.on ? t["cockpit.on"] : t["cockpit.off"];
     });
 
     // LOC und Commits heute: reine Anzeige (kein Zoom), Tooltip mit den stärksten Repos.
     for (const [id, short] of [["loc", "LOC"], ["commits", "COM"]] as const) {
       const d = v[id];
       redraw(id, [d.big, d.tooltip], () => {
-        F(id).clip.setAttribute("aria-label", `${FIELD_TITLES[id]}: ${d.big}\n${d.tooltip}`);
+        F(id).clip.setAttribute("aria-label", `${fieldTitle(id, t)}: ${d.big}\n${d.tooltip}`);
         // Der Schlitz ist schmal: Tausender-„k“ wandert in die Beschriftung (kLOC), die Schrift wächst nach Zeichenzahl (CSS --chars).
         const kilo = d.big.endsWith("k");
         const zahl = kilo ? d.big.slice(0, -1) : d.big;
@@ -461,7 +474,7 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
     redraw("handoff", [v.handoff.tone, v.handoff.tooltip], () => {
       setFieldTone("handoff", v.handoff.tone);
       F("handoff").clip.setAttribute("aria-label", v.handoff.tooltip);
-      F("handoff").content.replaceChildren(el(doc, "div", "cockpit-handoff-lamp"), el(doc, "div", "cockpit-handoff-label", "ÜBERGABE"));
+      F("handoff").content.replaceChildren(el(doc, "div", "cockpit-handoff-lamp"), el(doc, "div", "cockpit-handoff-label", fieldTitle("handoff", t).toUpperCase()));
     });
 
     // Offener Zoom: nur bei geändertem Stand neu füllen.
@@ -473,13 +486,13 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
   }
 
   function fieldZoomTitle(id: FieldId): string {
-    return id === "gaugeLeft" || id === "gaugeRight" ? "Kontext und Tokens" : FIELD_TITLES[id];
+    return id === "gaugeLeft" || id === "gaugeRight" ? t["cockpit.gauges"] : fieldTitle(id, t);
   }
 
   function zoomSig(id: FieldId, v: FieldValues): unknown {
     switch (id) {
       case "radar": return v.radar.sessions;
-      case "gaugeLeft": case "gaugeRight": return [v.gaugeLeft, v.gaugeRight];
+      case "gaugeLeft": case "gaugeRight": return [v.claudeControls, v.gaugeLeft, v.gaugeRight];
       case "vault": return v.vault;
       case "repos": return v.repos;
       case "radars": return v.radars;
@@ -496,7 +509,7 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
 
   /** Knopf unter einem Hinweis „nicht eingerichtet“: springt in die Einstellungen. */
   function openSettingsButton(): HTMLElement {
-    const b = el(doc, "button", "cockpit-unset-open", OPEN_SETTINGS_TEXT);
+    const b = el(doc, "button", "cockpit-unset-open", t["dashboard.openSettings"]);
     b.setAttribute("type", "button");
     b.addEventListener("click", () => actions?.openSettings());
     return b;
@@ -508,7 +521,7 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
     sigs.set(`zoom:${id}`, JSON.stringify(zoomSig(id, v)));
     switch (id) {
       case "radar":
-        if (v.radar.sessions.length === 0) body.append(el(doc, "div", "cockpit-zoom-empty", "Keine Sitzung offen."));
+        if (v.radar.sessions.length === 0) body.append(el(doc, "div", "cockpit-zoom-empty", t["cockpit.noOpenSessions"]));
         for (const s of v.radar.sessions) {
           const b = el(doc, "button", "cockpit-zoom-session");
           b.setAttribute("type", "button");
@@ -523,13 +536,17 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
         }
         break;
       case "gaugeLeft":
-      case "gaugeRight":
-        for (const [title, r] of [["Kontext der aktiven Sitzung", v.gaugeLeft], ["Output-Tokens heute", v.gaugeRight]] as const) {
+      case "gaugeRight": {
+        const gauges = v.claudeControls
+          ? [[t["cockpit.activeContext"], v.gaugeLeft], [t["cockpit.tokensToday"], v.gaugeRight]] as const
+          : [[t["cockpit.tokensToday"], v.gaugeRight]] as const;
+        for (const [title, r] of gauges) {
           const sec = el(doc, "div", `cockpit-zoom-gauge cockpit-tone-${r.tone}`);
           sec.append(el(doc, "div", "cockpit-zoom-gauge-title", title), ...r.lines.map((l) => el(doc, "div", "cockpit-zoom-line", l)));
           body.append(sec);
         }
         break;
+      }
       case "vault": {
         for (const l of v.vault.lines) {
           body.append(row(`cockpit-zoom-line cockpit-tone-${l.tone}`, `${l.label}: `, el(doc, "span", "cockpit-vault-value", l.value)));
@@ -538,12 +555,12 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
         if (v.vault.lines.some((l) => l.hint !== undefined)) body.append(openSettingsButton());
         // Ohne lintCommand gibt es die Taste nicht (Abend 21).
         if (v.vault.lint) {
-          const lint = el(doc, "button", "cockpit-lint-button", "Lint starten");
+          const lint = el(doc, "button", "cockpit-lint-button", t["cockpit.startLint"]);
           lint.setAttribute("type", "button");
           lint.addEventListener("click", () => actions?.startLint());
           body.append(lint);
         }
-        body.append(el(doc, "div", "cockpit-zoom-subtitle", v.vault.inbox.length === 0 ? "Inbox leer" : "Inbox"));
+        body.append(el(doc, "div", "cockpit-zoom-subtitle", v.vault.inbox.length === 0 ? t["cockpit.emptyInbox"] : "Inbox"));
         for (const path of v.vault.inbox) {
           const a = el(doc, "button", "cockpit-link", path);
           a.setAttribute("type", "button");
@@ -554,7 +571,7 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
       }
       case "repos":
         if (v.repos.hint !== undefined) body.append(el(doc, "div", "cockpit-zoom-hint", v.repos.hint), openSettingsButton());
-        else if (v.repos.list.length === 0) body.append(el(doc, "div", "cockpit-zoom-empty", "Noch keine Repo-Abfrage."));
+        else if (v.repos.list.length === 0) body.append(el(doc, "div", "cockpit-zoom-empty", t["cockpit.noRepos"]));
         for (const r of v.repos.list) body.append(row(`cockpit-repo-row cockpit-tone-${r.tone}`, el(doc, "span", "cockpit-repo-name", r.name), doc.createTextNode(" "), el(doc, "span", "cockpit-repo-state", r.state)));
         break;
       case "radars":
@@ -581,7 +598,7 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
   const instrument = (g: PanelGeometry, v: Instrument) => {
     const c = contentEls.get(g.id);
     if (!c) return;
-    const parts: HTMLElement[] = [el(doc, "div", "cockpit-inst-title", PANEL_TITLES[g.id].toUpperCase())];
+    const parts: HTMLElement[] = [el(doc, "div", "cockpit-inst-title", panelTitle(g.id, t).toUpperCase())];
     if (v.big !== "") parts.push(el(doc, "div", "cockpit-inst-big", v.big));
     parts.push(...v.lines.map((l) => el(doc, "div", "cockpit-inst-line", l)));
     if (v.bar !== undefined) {
@@ -597,7 +614,8 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
     }
     c.replaceChildren(...parts);
     // Kurzfassung im Feld, voller Text im Tooltip (Obsidian zeigt aria-label); ohne Hinweis wieder der Standardtext.
-    panelEls.get(g.id)?.setAttribute("aria-label", v.hint === undefined ? `${PANEL_TITLES[g.id]} vergrößern` : `${PANEL_TITLES[g.id]} vergrößern: ${v.hint}`);
+    const label = t["cockpit.enlarge"](panelTitle(g.id, t));
+    panelEls.get(g.id)?.setAttribute("aria-label", v.hint === undefined ? label : `${label}: ${v.hint}`);
     setTone(g.id, v.tone);
   };
 
@@ -614,6 +632,33 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
     setTone("lamp-pull", v.lampPull);
   }
 
+  function updateLabels(): void {
+    for (const [id, element] of panelEls) element.setAttribute("aria-label", t["cockpit.enlarge"](panelTitle(id, t)));
+    for (const id of ["radar", "vault", "repos", "radars"] as const) {
+      F(id).clip.setAttribute("aria-label", t["cockpit.enlarge"](fieldTitle(id, t)));
+    }
+    F("focus").clip.setAttribute("aria-label", t["cockpit.openBriefing"]);
+    F("focus").content.lang = language;
+    F("newSession").clip.setAttribute("aria-label", t["command.new-session"]);
+    q1(F("sound").content, ".cockpit-switch-label").textContent = fieldTitle("sound", t).toUpperCase();
+    if (overlay !== null) {
+      const label = zoomId !== null ? panelTitle(zoomId, t) : fieldTitle(fieldZoomId!, t);
+      const title = zoomId !== null ? panelZoomTitle(zoomId) : fieldZoomTitle(fieldZoomId!);
+      q1(overlay, ".cockpit-zoom-panel").setAttribute("aria-label", label);
+      q1(overlay, ".cockpit-zoom-title").textContent = title;
+      q1(overlay, ".cockpit-zoom-close").setAttribute("aria-label", t["cockpit.close"]);
+    }
+  }
+
+  function setLanguage(next: Language): void {
+    if (next === language) return;
+    language = next;
+    t = texts(language);
+    sigs.clear();
+    effortLever.setLanguage(language);
+    updateLabels();
+  }
+
   function setCrop(mode: CockpitCrop): void {
     if (mode === cropMode) return;
     cropMode = mode;
@@ -626,5 +671,6 @@ export function createCockpitLayout(opts: CockpitLayoutOptions): CockpitLayout {
     root.remove();
   }
 
-  return { el: root, shelf, update, updateFeed, zoomed: () => zoomId, zoomedField: () => fieldZoomId, setCrop, crop: () => cropMode, zoom, zoomField, closeZoom, destroy };
+  updateLabels();
+  return { el: root, shelf, update, updateFeed, setLanguage, zoomed: () => zoomId, zoomedField: () => fieldZoomId, setCrop, crop: () => cropMode, zoom, zoomField, closeZoom, destroy };
 }

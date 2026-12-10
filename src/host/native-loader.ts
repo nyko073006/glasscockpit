@@ -1,3 +1,5 @@
+import { texts } from "../core/i18n";
+import type { Texts } from "../core/texts/en";
 import { execFile } from "child_process";
 import { accessSync, chmodSync } from "fs";
 import { release } from "os";
@@ -20,28 +22,30 @@ export function errorText(fehler: unknown): string {
 }
 
 /** Quarantäne-Attribut rekursiv entfernen. Liefert das Ergebnis als Text, wirft nie. */
-function removeQuarantine(dir: string): Promise<string> {
+function removeQuarantine(dir: string, t: Texts): Promise<string> {
   return new Promise((resolve) => {
     execFile("xattr", ["-dr", "com.apple.quarantine", dir], { windowsHide: true }, (fehler, _stdout, stderr) => {
-      resolve(fehler ? `xattr fehlgeschlagen: ${stderr.trim() || fehler.message}` : "xattr ok");
+      resolve(fehler ? t["main.load.xattrFailed"](stderr.trim() || fehler.message) : "xattr ok");
     });
   });
 }
 
 /** Alles, was der Lader vom System liest oder tut; die Vorgaben stehen in defaultDeps, Tests speisen eigene ein. */
 export interface LoaderDeps {
+  texts(): Texts;
   platform: string;
   arch: string;
   /** os.release(): Unter Windows steht die Build-Nummer darin. */
   osRelease(): string;
   access(path: string): void;
   chmod(path: string, mode: number): void;
-  quarantine(dir: string): Promise<string>;
+  quarantine(dir: string, t: Texts): Promise<string>;
   require(id: string): unknown;
 }
 
 function defaultDeps(): LoaderDeps {
   return {
+    texts: () => texts("de"),
     platform: hostTarget().platform,
     arch: hostTarget().arch,
     osRelease: release,
@@ -81,15 +85,15 @@ export class NativeLoader {
     try {
       const base = vaultBasePath(this.app);
       if (base === null) {
-        throw new Error("Der Vault liegt nicht im Dateisystem, node-pty braucht einen Plugin-Ordner auf der Platte.");
+        throw new Error(deps.texts()["main.load.vaultFs"]);
       }
-      if (!this.manifest.dir) throw new Error("manifest.dir fehlt, der Plugin-Ordner ist unbekannt.");
+      if (!this.manifest.dir) throw new Error(deps.texts()["main.load.manifestDir"]);
 
-      const paths = nativePaths(`${base}/${this.manifest.dir}`, deps.platform, deps.arch);
+      const paths = nativePaths(`${base}/${this.manifest.dir}`, deps.platform, deps.arch, deps.texts());
 
       // Unter Windows zuerst die Version: node-pty fiele unter Build 18309 auf winpty zurück, das nicht mitkommt.
       if (deps.platform === "win32") {
-        const problem = windowsBuildProblem(deps.osRelease());
+        const problem = windowsBuildProblem(deps.osRelease(), deps.texts());
         if (problem) throw new Error(problem);
       }
 
@@ -97,7 +101,7 @@ export class NativeLoader {
       deps.access(paths.indexJs);
       // Quarantäne und Ausführrecht gibt es nur auf dem Mac; Windows kennt weder xattr noch chmod.
       if (deps.platform === "darwin") {
-        xattr = await deps.quarantine(paths.nativeDir);
+        xattr = await deps.quarantine(paths.nativeDir, deps.texts());
         for (const datei of paths.executables) deps.chmod(datei, 0o755);
       }
 
@@ -109,7 +113,7 @@ export class NativeLoader {
       return { ok: true, pty: this.loaded };
     } catch (fehler) {
       console.error("Glasscockpit: node-pty nicht geladen", fehler, xattr);
-      return { ok: false, error: classifyLoadError(errorText(fehler), deps.platform === "win32" ? "win32" : "darwin"), xattr };
+      return { ok: false, error: classifyLoadError(errorText(fehler), deps.platform === "win32" ? "win32" : "darwin", deps.texts()), xattr };
     }
   }
 }

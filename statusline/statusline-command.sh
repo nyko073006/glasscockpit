@@ -57,6 +57,7 @@ input=$(cat)
 # Kein Byte nach stdout, damit die Statuszeile unveraendert bleibt. Die Anzeige unten rechnet mit demselben Stand.
 
 # Ordner ueberschreibbar (Tests)
+profile_cockpit="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/cockpit"
 cockpit_dir="${COCKPIT_DIR:-$HOME/.claude/cockpit}"
 # session_id gilt nur als UUID (sonst kein fremder Pfad ueber den Dateinamen). Kopf und Sitzungsdatei pruefen mit
 # diesem einen Ausdruck; \A und \z statt ^ und $, weil $ in jq einen Zeilenumbruch am Ende zuliesse.
@@ -119,7 +120,7 @@ fi
 
 merged_limits=""
 if [ "$kopf_rl" = "true" ]; then
-  usage_old=$(cat "$HOME/.claude/cockpit/usage.json" 2>/dev/null)
+  usage_old=$(cat "$profile_cockpit/usage.json" 2>/dev/null)
   merged_limits=$(echo "$input" | jq -c --arg old "$usage_old" --arg sess "$sess_ok" --argjson slack "$WINDOW_SLACK" \
     --argjson now "$now" --argjson len5 "$WINDOW_LEN_5H" --argjson lenmax "$WINDOW_LEN_MAX" \
     --argjson drop_min "$DROP_MIN" --argjson obs_slack "$OBS_SLACK" "$def_gilt"'
@@ -159,7 +160,7 @@ if [ "$kopf_rl" = "true" ]; then
   fi
   if [ -n "$merged_limits" ]; then
     (
-      dir="$HOME/.claude/cockpit"
+      dir="$profile_cockpit"
       mkdir -p "$dir" || exit 0
       tmp=$(mktemp "$dir/.usage.json.XXXXXX") || exit 0
       if printf '{"written_at":%s,"rate_limits":%s}\n' "$(date +%s)" "$merged_limits" > "$tmp"; then
@@ -171,6 +172,37 @@ if [ "$kopf_rl" = "true" ]; then
   fi
 fi
 
+# Kontofenster je CLI-Profil und Sitzung. Der warme Pfad liest nur kleine lokale Dateien.
+# Drittanbieter und explizite API-Zugänge dürfen keinen Stand einer Desktop-Anmeldung übernehmen.
+quota=""
+uses_subscription() {
+  [ -z "${ANTHROPIC_API_KEY:+set}${ANTHROPIC_AUTH_TOKEN:+set}${ANTHROPIC_BASE_URL:+set}" ] || return 1
+  local flag
+  for flag in "${CLAUDE_CODE_USE_BEDROCK:-}" "${CLAUDE_CODE_USE_VERTEX:-}" "${CLAUDE_CODE_USE_FOUNDRY:-}" "${CLAUDE_CODE_USE_MANTLE:-}"; do
+    case "$flag" in ""|0|false) ;; *) return 1 ;; esac
+  done
+}
+if [ -n "$sid" ] && uses_subscription; then
+  quota_dir="$profile_cockpit/fable"
+  if [ -f "$quota_dir/$sid.json" ]; then quota=$(head -c 2048 "$quota_dir/$sid.json" 2>/dev/null); fi
+  attempt=0
+  if [ -f "$quota_dir/$sid.attempt" ]; then IFS= read -r attempt < "$quota_dir/$sid.attempt"; fi
+  case "$attempt" in ''|*[!0-9]*|????????????*) attempt=0 ;; esac
+  if (( 10#$attempt - now >= 300 || now - 10#$attempt >= 300 || 10#$attempt == 0 )); then
+    # Keine geerbten Pipes offen halten. Die Betriebssystemsperre fällt beim Prozessende frei.
+    (
+      umask 077
+      helper="$(dirname "$0")/fable-usage.mjs"
+      [ -f "$helper" ] && command -v node >/dev/null && mkdir -p "$quota_dir" || exit 0
+      if [ -x /usr/bin/lockf ]; then
+        exec /usr/bin/lockf -kst 0 "$quota_dir/refresh.lock" node "$helper" "$quota_dir" "$sid" "$now"
+      elif [ -x /usr/bin/flock ]; then
+        exec /usr/bin/flock -n "$quota_dir/refresh.lock" node "$helper" "$quota_dir" "$sid" "$now"
+      fi
+    ) </dev/null >/dev/null 2>&1 &
+  fi
+fi
+
 # Schwellen aus dem Plugin; fehlt die Datei oder ist sie unbrauchbar, gelten CTX_WARN und CTX_HANDOFF
 thresholds=$(cat "$cockpit_dir/thresholds.json" 2>/dev/null)
 # Tagessumme des Plugins; fehlt die Datei, bleibt der Text leer und jq laesst den Teil weg
@@ -179,7 +211,7 @@ tokens_today=$(cat "$cockpit_dir/tokens-today.json" 2>/dev/null)
 # Rechnen in jq statt printf: printf scheitert unter deutscher Locale an "1.5"
 echo "$input" | jq -j \
   --argjson now "$now" \
-  --arg tt "$tokens_today" --arg th "$thresholds" --arg ml "$merged_limits" \
+  --arg quota "$quota" --arg tt "$tokens_today" --arg th "$thresholds" --arg ml "$merged_limits" \
   --argjson py "$PCT_YELLOW" --argjson pr "$PCT_RED" \
   --argjson ctx_warn_std "$CTX_WARN" --argjson ctx_handoff_std "$CTX_HANDOFF" \
   --argjson margin "$TEMPO_MARGIN" --argjson five_warn "$FIVE_HOUR_WARN" \
@@ -200,6 +232,8 @@ echo "$input" | jq -j \
     else "\($s / 3600 | floor):\((($s % 3600) / 60 | floor) | pad2)" end;
   def alter($a): if $a < 3600 then "\($a / 60 | floor) Min" else "\($a / 3600 | floor) Std" end;
 
+  def live_window: type == "object" and (.used_percentage | type) == "number"
+    and .used_percentage >= 0 and .used_percentage <= 100 and (.resets_at | type) == "number" and .resets_at > $now;
   # thresholds.json: nur positive Ganzzahlen mit warn < handoff gelten, sonst die eingebauten Werte
   ($th | try fromjson catch null) as $thr
   | (if ($thr | type) == "object"
@@ -224,7 +258,19 @@ echo "$input" | jq -j \
   | (if ($f0 | type) == "object" and ($f0.resets_at | type) == "number" and $f0.resets_at <= $now
         and ($w | type) == "object" and ($w.observed_at | type) == "number"
         and $w.observed_at <= $now + $obs_slack and $w.observed_at > $f0.resets_at
-     then null else $f0 end) as $f
+     then null else $f0 end) as $legacy
+  | (first($quota | try fromjson catch null
+     | select(type == "object" and (.observed_at | type) == "number" and .observed_at <= $now and $now - .observed_at < 600)) // {}) as $q
+  # Vorhandene Beobachtungszeiten vergleichen. Ohne Zeitbeleg hat eine aktive eigene Meldung Vorrang.
+  | (if ($legacy | live_window) and
+         (if ($legacy.observed_at | type) == "number" then $legacy.observed_at >= $q.observed_at
+          else (.rate_limits.five_hour | live_window) end) then $legacy
+     elif ($q.five_hour | live_window) then $q.five_hour
+     elif ($q | has("five_hour")) and $q.five_hour == null then null
+     else $legacy end) as $f
+  | (if ($q.fable | live_window) then ($q.fable.used_percentage | round) as $p
+     | " │ Fable " + ampel($p) + "\($p)%" + dim + " · noch " + rest($q.fable.resets_at - $now)
+     else "" end) as $fable
   | (if ($f | type) == "object" and ($f.used_percentage | type) == "number" and ($f.resets_at | type) == "number"
      then ($f.used_percentage | round) else null end) as $fp
   | (if $fp == null then null else ($f.resets_at - $now) end) as $frest
@@ -248,7 +294,7 @@ echo "$input" | jq -j \
         and (.effort.level | test("\\A[A-Za-z0-9_-]{1,16}\\z"))
      then " · " + .effort.level else "" end) as $effort
 
-  | (dim + "\(.model.display_name // "?")" + $effort + " │ " + $ctx + $five + $heute + rs) as $zeile1
+  | (dim + "\(.model.display_name // "?")" + $effort + " │ " + $ctx + $five + $fable + $heute + rs) as $zeile1
 
   | (if ($w | type) == "object" and ($w.used_percentage | type) == "number" and ($w.resets_at | type) == "number"
      then

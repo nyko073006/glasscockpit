@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
-const tab = readFileSync(join(ROOT, "src/host/settings-tab.ts"), "utf8");
+const tab = settingsTabSource();
 const main = readFileSync(join(ROOT, "src/main.ts"), "utf8");
 
 describe("Abend 26 (5): Einstellungen verdrahtet", () => {
@@ -11,12 +12,12 @@ describe("Abend 26 (5): Einstellungen verdrahtet", () => {
     expect(tab).toContain("Binärdateien laden");
     expect(tab).toContain("nativeStatusText(");
     expect(tab).toContain("nativeInstalled(");
-    expect(tab).toMatch(/downloadNative\([^)]*realDownloadDeps\(platform\)/s);
+    expect(tab).toMatch(/downloadNative\([^)]*realDownloadDeps\(platform, this\.texts\(\)\)/s);
     expect(tab).toContain("this.plugin.manifest.version");
   });
   it("der Knopf ist während des Ladens gesperrt und das Ergebnis erscheint als Notice", () => {
-    expect(tab).toMatch(/setDisabled\(true\)[\s\S]*downloadNative[\s\S]*setDisabled\(false\)/);
-    expect(tab).toMatch(/new Notice\([^;]*Binärdateien/);
+    expect(tab).toMatch(/setDisabled\(true\)[\s\S]*downloadNative[\s\S]*this\.nativeBusy = false;\s*this\.refreshNative\?\.\(\)/);
+    expect(tab).toMatch(/new Notice\([^;]*settings\.native\.failed[^;]*r\.reason\(current\)/);
   });
 });
 

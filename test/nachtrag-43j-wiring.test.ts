@@ -27,7 +27,7 @@ describe("Nachtrag 43j: Lampe nach Tab- und ID-Wechsel", () => {
   });
   it("feedRefresh ruft feedSource.refresh (entprellt dort über running) und ist kein neuer Timer", () => {
     const text = main();
-    expect(text).toMatch(/this\.feedRefresh = \(\) => void feedSource\.refresh\(\)/);
+    expect(text).toMatch(/this\.feedRefresh = \(\) => \{[^}]*feedSource\.changed\(\);\s*void feedSource\.refresh\(\)/);
     expect(text).not.toMatch(/feedRefresh[^\n]*setInterval|setInterval[^\n]*feedRefresh/);
   });
 });

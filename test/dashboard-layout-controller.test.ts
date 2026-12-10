@@ -16,6 +16,7 @@ let root: HTMLElement;
 let head: HTMLElement;
 let cards: HTMLElement[];
 let layoutSetting: DashboardLayout;
+let language: "de" | "en";
 let cropSetting: CockpitCrop;
 let settingsSubs: Set<() => void>;
 let briefing: Observable<CockpitInputs["briefing"]>;
@@ -54,6 +55,7 @@ function make(): DashboardLayoutController {
     backgroundUrl: "data:image/jpeg;base64,AAAA",
     layout: () => layoutSetting,
     crop: () => cropSetting,
+    uiLanguage: () => language,
     onSettingsChange: (cb) => { settingsSubs.add(cb); return () => { settingsSubs.delete(cb); }; },
     sources: [(cb) => briefing.subscribe(cb), (cb) => sessions.subscribe(cb), (cb) => pull.subscribe(cb)],
     inputs,
@@ -86,6 +88,7 @@ beforeEach(() => {
   root.append(head, ...cards);
   layoutSetting = "list";
   cropSetting = "crop";
+  language = "de";
   settingsSubs = new Set();
   briefing = new Observable<CockpitInputs["briefing"]>(null);
   sessions = new Observable(0);
@@ -97,6 +100,21 @@ beforeEach(() => {
 afterEach(() => ctl.destroy());
 
 describe("Wechsel der Ansicht", () => {
+  it("übersetzt Instrumente, Zugänglichkeit und offenen Karten-Zoom beim Wechsel", () => {
+    switchTo("cockpit");
+    click(q(".cockpit-panel-tasks"));
+    const dialog = q('[role="dialog"]');
+    for (const [lang, title, action] of [["en", "Today", "New session"], ["de", "Heute", "Neue Sitzung"]] as const) {
+      language = lang;
+      for (const cb of settingsSubs) cb();
+      expect(q(".cockpit-zoom-title").textContent).toBe(title);
+      expect(dialog.getAttribute("aria-label")).toBe(title);
+      expect(dialog.contains(cards[2])).toBe(true);
+      expect(q(".cockpit-panel-tasks .cockpit-inst-title").textContent).toBe(title.toUpperCase());
+      expect(q(".cockpit-field-newSession [role=button]").getAttribute("aria-label")).toBe(action);
+    }
+  });
+
   it("Liste: Kopf und Karten bleiben in der Wurzel in ihrer Reihenfolge, keine Bühne", () => {
     expect([...root.children]).toEqual([head, ...cards]);
     expect(root.querySelector(".cockpit-stage-wrap")).toBeNull();

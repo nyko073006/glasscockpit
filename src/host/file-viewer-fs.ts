@@ -9,6 +9,7 @@ export type LoadResult =
   | { kind: "text"; text: string; mtimeMs: number }
   | { kind: "image"; bytes: Uint8Array<ArrayBuffer>; mime: string; size: number }
   | { kind: "tooLarge"; size: number; image: boolean }
+  | { kind: "notFile" }
   | { kind: "binary" }
   | { kind: "notUtf8" }
   | { kind: "error"; message: string };
@@ -39,7 +40,7 @@ export function isDirSync(path: string): boolean {
 export async function loadFile(path: string, maxMb: number, imageMaxMb: number | null = null): Promise<LoadResult> {
   try {
     const st = await stat(path);
-    if (!st.isFile()) return { kind: "error", message: "keine Datei" };
+    if (!st.isFile()) return { kind: "notFile" };
     const mime = imageMaxMb === null ? null : imageMime(path);
     if (mime !== null && imageMaxMb !== null) {
       if (exceedsLimit(st.size, imageMaxMb)) return { kind: "tooLarge", size: st.size, image: true };

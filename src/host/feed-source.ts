@@ -9,6 +9,11 @@ import { expandHome, type CockpitSettings } from "../core/settings";
 import { RADAR_SLOTS } from "../core/constants";
 import { isUnset } from "../core/unset";
 
+/** Datenquellen, die beim Wechsel einer Inhaltsvorgabe oder eines Radar-Pfads sofort neu gelesen werden. */
+export function feedSettingsKey(s: CockpitSettings): string {
+  return JSON.stringify([s.briefingsDir, s.focusHeading, s.radars]);
+}
+
 /** Alles, was die Quelle nicht selbst weiß. Das Plugin verkabelt es mit Manager, Store, Zähler, Vault und Platte. */
 export interface FeedSourceDeps {
   settings: () => CockpitSettings;
@@ -16,6 +21,7 @@ export interface FeedSourceDeps {
   /** Rohdaten des Sitzungsradars, bei jedem feed() frisch. */
   radarInputs: () => CockpitFeed["sessions"];
   /** Jüngste Sitzung aus RecentSessions (mit Claude-ID), null ohne offene Sitzung. */
+  claudeControls?: () => boolean;
   active: () => { id: string; name: string; claudeId: string } | null;
   /** Claude-IDs aller eigenen Sitzungen (nur deren Sitzungsdateien werden gelesen). */
   ownClaudeIds: () => string[];
@@ -52,6 +58,7 @@ export class CockpitFeedSource {
   private handoffCheck: HandoffCheck | null = null;
   private radarLamps = new Map<string, RadarFileLamp>();
   private running: Promise<void> | null = null;
+  private readingKey = "";
   private readonly subscribers = new Set<() => void>();
 
   constructor(deps: FeedSourceDeps) {
@@ -61,6 +68,7 @@ export class CockpitFeedSource {
   feed(): CockpitFeed {
     const d = this.deps;
     return composeFeed({
+      claudeControls: d.claudeControls?.(),
       sessions: d.radarInputs(),
       active: d.active(),
       sessionFiles: this.files,
@@ -77,7 +85,13 @@ export class CockpitFeedSource {
   }
 
   refresh(): Promise<void> {
-    this.running ??= this.read().finally(() => {
+    const settings = this.deps.settings();
+    const key = feedSettingsKey(settings);
+    if (this.running) {
+      return key === this.readingKey ? this.running : this.running.then(() => this.refresh());
+    }
+    this.readingKey = key;
+    this.running = this.read(settings).finally(() => {
       this.running = null;
     });
     return this.running;
@@ -95,9 +109,8 @@ export class CockpitFeedSource {
     };
   }
 
-  private async read(): Promise<void> {
+  private async read(s: CockpitSettings): Promise<void> {
     const d = this.deps;
-    const s = d.settings();
     const nowMs = d.now();
     const now = new Date(nowMs);
     const home = d.home ?? "";

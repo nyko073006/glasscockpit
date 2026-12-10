@@ -1,9 +1,9 @@
 {
   "id": "glasscockpit",
   "name": "Glasscockpit",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "minAppVersion": "1.13.0",
-  "description": "Run Claude Code sessions as terminal views with a cockpit dashboard.",
+  "description": "Run Claude Code, Codex, and custom commands in terminal tabs with a cockpit dashboard.",
   "author": "nyko073006",
   "authorUrl": "https://github.com/nyko073006",
   "isDesktopOnly": true

@@ -1,3 +1,5 @@
+import { deDialogs } from "./texts/de-dialogs.ts";
+import { deContent } from "./texts/de-content.ts";
 import type { Platform } from "./platform-path";
 
 // Eigener Namensraum, damit das Original-Plugin parallel laufen kann (Festlegung vom 04.10.2026).
@@ -53,7 +55,7 @@ export const CODE_TOOLTIP_LINE_LEN = 100;
 // Handoff-Knopf (Abend 19b): fester Knopf vorn in der Leiste. Das Präfix ist die Vorgabe der Einstellung handoffPrefix
 // (gelesen wird store.settings()), die Beschriftung bleibt fest.
 export const DEFAULT_HANDOFF_PREFIX = "Handoff:";
-export const HANDOFF_BUTTON_LABEL = "Handoff kopieren";
+export const HANDOFF_BUTTON_LABEL = deDialogs["dialog.copyHandoff"];
 
 // Sitzungen speichern (Abend 7).
 // Feste Technik-Invarianten, keine Einstellungen.
@@ -61,6 +63,7 @@ export const SAVE_DEBOUNCE_MS = 300;
 export const SESSION_NAME_MAX = 40;
 // Vorgaben der Einstellungen; gelesen wird immer store.settings(), nie diese Konstanten direkt.
 // Leer = nicht eingerichtet (Abend 21): Repo-Ampel, LOC und Commits bleiben aus, „Neue Sitzung“ bietet nur Vault und Home.
+export const DEFAULT_LANGUAGE = "auto" as const;
 export const DEFAULT_PROJECTS_ROOT = "";
 export const DEFAULT_MAX_SESSIONS = 10;
 export const DEFAULT_NOTIFY_ON_DONE = true;
@@ -112,8 +115,7 @@ export const SEND_ENTER_DELAY_MS = 80;
 export const DEFAULT_BRIEFINGS_DIR = "";
 export const DEFAULT_PULL_INTERVAL_MIN = 5;
 // Platzhalter {ordner} wird beim Senden durch briefingsDir ersetzt.
-export const DEFAULT_CONTINUE_PROMPT =
-  "Lies die neueste Datei in {ordner}/ (mein Briefing). Hilf mir, die Handlungsschritte abzuarbeiten: Antworten entwerfen, erst nach meinem OK senden. Womit fangen wir an?";
+export const DEFAULT_CONTINUE_PROMPT = deContent["content.continuePrompt"];
 // Feste Technik-Invarianten, keine Einstellungen: git schreibt mehrere Dateien nacheinander (Neuladen sammeln),
 // und ein hängender Pull darf den Takt nicht für immer sperren.
 export const BRIEFING_RELOAD_DEBOUNCE_MS = 400;
@@ -237,6 +239,7 @@ export const DEFAULT_FIXED_PROMPT = false;
 // Rechteabfragen überspringen (Abend 20, vorher fest an): an startet Claude mit --dangerously-skip-permissions und führt Befehle
 // ohne Rückfrage aus. Vorgabe aus; wirkt für neu gestartete Sitzungen.
 export const DEFAULT_SKIP_PERMISSIONS = false;
+export const DEFAULT_CODEX_SKIP_PERMISSIONS = false;
 /** Abend 33: Obsidians ausgeschlossene Dateien für Claude-Sitzungen sperren (13.10.2026: an, abschaltbar). */
 export const DEFAULT_CLAUDE_EXCLUSION = true;
 /** Abend 33: zusätzlich Claudes Sandbox, damit auch grep -r und Skripte scheitern; aus, weil sie Schreiben und Netz einschränkt. */
@@ -277,11 +280,11 @@ export const DEFAULT_CLEARABLE_MIN_PROMPTS = 2;
 // Output-Tokens je Tag (Haupt- und Sub-Agents): Median und p90 aus „Output-Kennzahlen.md“ (76 aktive Tage, gemessen am 21.10.2026).
 export const DEFAULT_TOKENS_DAY_MEDIAN = 800000;
 export const DEFAULT_TOKENS_DAY_P90 = 4500000;
-export const DEFAULT_FOCUS_HEADING = "Heute dran";
+export const DEFAULT_FOCUS_HEADING = deContent["content.focusHeading"];
 // Karte „Heute“ (Abend 44): Briefing-Punkte an, neue Aufgaben unter dieser Überschrift der Aufgabenliste (leer = Dateiende),
 // Erinnerungen aus (nur macOS), Listen leer = alle, Überfällige an, Abstand in Minuten (0 = nur beim Öffnen und per Knopf).
 export const DEFAULT_TODAY_BRIEFING = true;
-export const DEFAULT_TASKS_ADD_HEADING = "Heute";
+export const DEFAULT_TASKS_ADD_HEADING = deContent["content.tasksAddHeading"];
 export const DEFAULT_REMINDERS_ENABLED = false;
 export const DEFAULT_REMINDERS_LISTS = "";
 export const DEFAULT_REMINDERS_OVERDUE = true;
@@ -296,7 +299,7 @@ export const DEFAULT_INBOX_DIR = "";
 export const DEFAULT_HUBS_DIR = "";
 export const DEFAULT_HANDOFFS_DIR = "";
 export const DEFAULT_HUB_SUFFIX = " - PMO HUB.md";
-export const DEFAULT_HANDOFF_PROMPT = "Handoff: {datei}\nNächster Auftrag: {auftrag}";
+export const DEFAULT_HANDOFF_PROMPT = deContent["content.handoffPrompt"];
 // Nach so vielen ms ohne laufende Sitzung bleibt der Handoff offen.
 export const HANDOFF_START_TIMEOUT_MS = 60_000;
 export const DEFAULT_INDEX_FILE = "";
@@ -330,3 +333,6 @@ export const DEFAULT_SCROLL_MAX_PER_FRAME = 3;
 // als 60 ms Abstand. Deshalb 80 ms zwischen 60 und 105 ms und 8 px zwischen 3 und 12 px.
 export const WHEEL_NOTCH_PAUSE_MS = 80;
 export const WHEEL_NOTCH_MIN_PX = 8;
+
+export const DEFAULT_CUSTOM_COMMANDS = [];
+export const DEFAULT_PROGRAM = "claude";

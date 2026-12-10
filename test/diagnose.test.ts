@@ -1,3 +1,4 @@
+import { en } from "../src/core/texts/en";
 import { describe, expect, it } from "vitest";
 import { type PaneProbe, firstNonEmptyLine, formatDiagnosis, formatLaunchInfo } from "../src/core/diagnose";
 
@@ -118,4 +119,11 @@ describe("formatLaunchInfo", () => {
     expect(text).toContain("claude: nicht gefunden");
     for (const dir of dirs) expect(text).toContain(dir);
   });
+});
+
+it("lokalisiert Diagnose und Login-Pfad und erhält technische Werte", () => {
+  expect(formatDiagnosis([], en)).toBe("No terminal open.");
+  const text = formatLaunchInfo({ binary: null, origin: "fest", reason: "ENOENT", dirs: ["/Mein Ordner"] }, en);
+  expect(text).toContain("fixed list (ENOENT), directories: 1");
+  expect(text).toContain("/Mein Ordner");
 });

@@ -76,7 +76,7 @@ export class PullController {
     try {
       const base = this.deps.vaultBase();
       if (base === null) {
-        this.state.finish({ ok: false, stderr: "Vault-Pfad unbekannt" }, this.deps.now());
+        this.state.finish({ ok: false, stderr: "", noVault: true }, this.deps.now());
         return;
       }
       const briefingsDir = this.deps.settings().briefingsDir;

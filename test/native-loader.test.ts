@@ -1,3 +1,4 @@
+import { texts } from "../src/core/i18n";
 import type { App, PluginManifest } from "obsidian";
 import { FileSystemAdapter } from "obsidian";
 import { describe, expect, it, vi } from "vitest";
@@ -28,6 +29,7 @@ function attrappe(deps: Partial<LoaderDeps> & Pick<LoaderDeps, "platform" | "arc
   const protokoll: unknown[][] = [];
   const pty = { spawn: () => ({}) };
   const alle: LoaderDeps = {
+    texts: () => texts("de"),
     osRelease: () => "10.0.26100",
     access: (pfad) => void protokoll.push(["access", pfad]),
     chmod: (pfad, modus) => void protokoll.push(["chmod", pfad, modus]),
@@ -153,4 +155,16 @@ describe("NativeLoader (Abend 40)", () => {
     expect(fehlertext(result)).toContain("Glasscockpit unterstützt nur macOS und Windows, jeweils arm64 und x64 (hier: linux-x64).");
     expect(fehlertext(result)).toContain("Cmd+Option+I");
   });
+});
+
+it("liest die Sprache bei jedem Ladeversuch und erhält die Fehlerklasse", async () => {
+  let language: "de" | "en" = "de";
+  const { deps } = attrappe({ platform: "win32", arch: "arm64", osRelease: () => "10.0.17763", texts: () => texts(language) });
+  const loader = new NativeLoader(app("C:\\v"), MANIFEST, deps);
+  expect(fehlertext(await loader.load())).toContain("Windows ist zu alt");
+  language = "en";
+  const second = await loader.load();
+  expect(!second.ok && second.error.kind).toBe("windows-alt");
+  expect(fehlertext(second)).toContain("Windows is too old");
+  expect(fehlertext(second)).toContain("Build 17763");
 });

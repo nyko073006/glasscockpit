@@ -1,3 +1,4 @@
+import { texts } from "../src/core/i18n";
 import { describe, expect, it } from "vitest";
 import type { SessionSpec } from "../src/core/session-manager";
 import type { LoadResult, NativeLoader, PtyModule } from "../src/host/native-loader";
@@ -58,6 +59,7 @@ describe("NodePtyFactory (Abend 40)", () => {
 
   it("ohne geladenes Modul wirft create", () => {
     const { loader } = mitModul();
+    expect(() => new NodePtyFactory(loader, "win32", () => texts("en")).create(SPEC)).toThrow("node-pty has not been loaded yet.");
     expect(() => new NodePtyFactory(loader, "win32").create(SPEC)).toThrow("node-pty ist noch nicht geladen.");
   });
 });

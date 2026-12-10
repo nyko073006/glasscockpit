@@ -1,3 +1,4 @@
+import { texts } from "../core/i18n";
 import type { BriefingBox } from "../core/focus";
 
 /** Nur Buchstaben und Ziffern, klein: Markdown-Reste im Schlüssel und Formatierung im gerenderten Text fallen weg. */
@@ -18,7 +19,7 @@ function firstLine(li: Element): string {
 }
 
 /** Zeile über dem Briefing, wenn es Punkte gibt, das Abhaken im Text aber nicht zugeordnet werden konnte. */
-export const CHECKS_UNAVAILABLE_HINT = "Abhaken ist in diesem Briefing gerade nicht möglich; in der Karte „Heute“ geht es weiter.";
+export const CHECKS_UNAVAILABLE_HINT = texts("de")["dashboard.checksUnavailable"];
 
 export interface RenderedBriefing {
   el: HTMLElement;
@@ -39,6 +40,7 @@ export async function renderBriefingWithChecks(opts: {
   done: ReadonlySet<string>;
   render: (markdown: string) => Promise<RenderedBriefing>;
   onToggle: (key: string, done: boolean) => void;
+  unavailableHint?: string;
   stale?: () => boolean;
 }): Promise<RenderedBriefing & { checks: boolean; hint: string | null }> {
   const first = await opts.render(opts.marked);
@@ -47,7 +49,7 @@ export async function renderBriefingWithChecks(opts: {
   // Zuordnung von Checkbox und Punkt unsicher: lieber der unveränderte Text ohne Abhaken als ein falscher Haken.
   first.dispose();
   const plain = await opts.render(opts.text);
-  return { ...plain, checks: false, hint: opts.boxes.length > 0 ? CHECKS_UNAVAILABLE_HINT : null };
+  return { ...plain, checks: false, hint: opts.boxes.length > 0 ? opts.unavailableHint ?? CHECKS_UNAVAILABLE_HINT : null };
 }
 
 /**

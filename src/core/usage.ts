@@ -9,6 +9,8 @@
  * Zeilen samt altem Zeitstempel in neue Dateien. Deshalb: Schlüssel `message.id` über alle Dateien, höchster Wert.
  */
 
+import { de } from "./texts/de";
+import type { Texts } from "./texts/en";
 import type { Platform } from "./platform-path";
 import { effectiveWriteStatusFile } from "./settings";
 
@@ -33,9 +35,9 @@ export interface UsageRow {
 }
 export interface UsageViewModel { rows: UsageRow[]; ageSec: number | null; ageText: string }
 
-const WINDOWS: ReadonlyArray<[WindowKey, string]> = [["five_hour", "5 Stunden"], ["seven_day", "Woche"]];
+const WINDOWS: ReadonlyArray<[WindowKey, "usage.fiveHour" | "usage.week"]> = [["five_hour", "usage.fiveHour"], ["seven_day", "usage.week"]];
 
-export const RESET_TEXT = "zurückgesetzt, neuer Stand nach der nächsten Antwort";
+export const RESET_TEXT = de["usage.reset"];
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -64,23 +66,21 @@ export function parseUsageSnapshot(text: string): UsageSnapshot | null {
   return { writtenAt: finite(raw.written_at) ? raw.written_at : null, windows };
 }
 
-const plural = (n: number, eins: string, viele: string) => `${n} ${n === 1 ? eins : viele}`;
-
-export function formatRemaining(sec: number): string {
-  if (sec < 60) return "unter 1 Min.";
+export function formatRemaining(sec: number, t: Texts = de): string {
+  if (sec < 60) return t["usage.underMinute"];
   const min = Math.floor(sec / 60);
-  if (min < 60) return `${min} Min.`;
+  if (min < 60) return t["usage.minutes"](min);
   const std = Math.floor(min / 60);
-  if (std < 24) return `${std} Std. ${min % 60} Min.`;
-  return `${plural(Math.floor(std / 24), "Tag", "Tagen")} ${std % 24} Std.`;
+  if (std < 24) return t["usage.hoursMinutes"](std, min % 60);
+  return t["usage.daysHours"](Math.floor(std / 24), std % 24);
 }
 
-export function formatAge(sec: number | null): string {
-  if (sec === null) return "Alter unbekannt";
-  if (sec < 60) return "gerade eben";
-  if (sec < 3600) return `vor ${Math.floor(sec / 60)} Min.`;
-  if (sec < 86400) return `vor ${Math.floor(sec / 3600)} Std.`;
-  return `vor ${plural(Math.floor(sec / 86400), "Tag", "Tagen")}`;
+export function formatAge(sec: number | null, t: Texts = de): string {
+  if (sec === null) return t["age.unknown"];
+  if (sec < 60) return t["age.now"];
+  if (sec < 3600) return t["age.minutes"](Math.floor(sec / 60));
+  if (sec < 86400) return t["age.hours"](Math.floor(sec / 3600));
+  return t["age.days"](Math.floor(sec / 86400));
 }
 
 /**
@@ -89,24 +89,25 @@ export function formatAge(sec: number | null): string {
  * größtes `observedAt` aller Fenster; abgelaufene zählen mit, ihre Beobachtung kann auch nach dem Ablauf die
  * jüngste sein. Fehlt `observedAt` überall, wie bisher ab `writtenAt`. Nie negativ.
  */
-export function usageView(snapshot: UsageSnapshot, nowMs: number): UsageViewModel {
+export function usageView(snapshot: UsageSnapshot, nowMs: number, t: Texts = de): UsageViewModel {
   const nowSec = nowMs / 1000;
   const rows: UsageRow[] = [];
-  for (const [key, label] of WINDOWS) {
+  for (const [key, labelKey] of WINDOWS) {
+    const label = t[labelKey];
     const w = snapshot.windows[key];
     if (!w) continue;
     if (w.resetsAt <= nowSec) {
-      rows.push({ key, label, expired: true, percent: null, remainingSec: null, text: RESET_TEXT });
+      rows.push({ key, label, expired: true, percent: null, remainingSec: null, text: t["usage.reset"] });
       continue;
     }
     const percent = Math.min(100, Math.max(0, Math.round(w.usedPercentage)));
     const remainingSec = Math.floor(w.resetsAt - nowSec);
-    rows.push({ key, label, expired: false, percent, remainingSec, text: `${percent} % · Reset in ${formatRemaining(remainingSec)}` });
+    rows.push({ key, label, expired: false, percent, remainingSec, text: t["usage.remaining"](percent, formatRemaining(remainingSec, t)) });
   }
   const observed = WINDOWS.map(([key]) => snapshot.windows[key]?.observedAt).filter((at) => at !== undefined);
   const since = observed.length > 0 ? Math.max(...observed) : snapshot.writtenAt;
   const ageSec = since === null ? null : Math.max(0, Math.floor(nowSec - since));
-  return { rows, ageSec, ageText: formatAge(ageSec) };
+  return { rows, ageSec, ageText: formatAge(ageSec, t) };
 }
 
 /** Sekunden, um die die Beobachtung der Woche in der Zukunft liegen darf (wie `OBS_SLACK` der Statuszeile). */

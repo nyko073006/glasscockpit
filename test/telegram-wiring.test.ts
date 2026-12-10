@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../src/core/settings";
 import { ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 // Ausnahme (Abend 13): writeTokensFile meint die Output-Tokens der Statuszeile, kein Geheimnis. Nur dieser Name ist ausgenommen.
@@ -62,7 +63,7 @@ describe("Fehlerausgabe läuft durch die Schwärzung", () => {
     expect(send).toMatch(/catch \(fehler\)[\s\S]*redactToken\(msg, cred\.token\)/);
   });
   it("die Notice der Seite zeigt nur das Ergebnis (r.reason), nie Token oder Rohfehler", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     expect(tab).toMatch(/Telegram: \$\{r\.reason\}/);
     for (const line of tab.split("\n").filter((l) => /new Notice\(/.test(l) && /Telegram/.test(l))) expect(line).not.toMatch(/token|cred/i);
     expect(tab).not.toMatch(/readFile/);

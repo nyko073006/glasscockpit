@@ -1,10 +1,11 @@
 import { homedir } from "node:os";
 import { type ItemView, Notice } from "obsidian";
 import { RESEARCH_CACHE_FILE, RESEARCH_TICK_MS } from "../core/constants";
+import { texts, type Language } from "../core/i18n";
 import { Observable } from "../core/observable";
 import {
   dueSearches, emptyResearchCache, isFirstRun, markSeen, mergeSection, newIds, parseSearches, pruneSections,
-  type RepoItem, type ResearchCache, type ResearchSearch, type ResearchSection, safeRepoUrl, searchKey, serializeResearchCache,
+  researchErrorText, type RepoItem, type ResearchCache, type ResearchSearch, type ResearchSection, safeRepoUrl, searchKey, serializeResearchCache,
 } from "../core/research";
 import { type CockpitSettings, expandHome } from "../core/settings";
 import { formatAge } from "../core/usage";
@@ -13,6 +14,7 @@ import { fetchSearch } from "./research-fetch";
 import { readResearchCache, updateResearchCache } from "./research-fs";
 
 export interface ResearchCardDeps {
+  uiLanguage: () => Language;
   settings: () => CockpitSettings;
   onSettingsChange: (cb: (s: CockpitSettings) => void) => () => void;
   /** Öffnet eine geprüfte https://github.com/-Adresse im Browser (Prüfung mit safeRepoUrl macht die Karte). */
@@ -26,10 +28,6 @@ let lastAttemptAt: number | null = null;
 
 const hasError = (c: ResearchCache, s: ResearchSearch): boolean =>
   c.sections.some((x) => searchKey(x) === searchKey(s) && x.error !== undefined);
-
-const de = (n: number) => n.toLocaleString("de-DE");
-const clock = (ms: number): string => new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
-const ageOf = (ms: number): string => formatAge(Math.max(0, (Date.now() - ms) / 1000));
 
 /**
  * Karte „Research“: GitHub-Repos aus den Suchen der Einstellungen, Stand im Zwischenspeicher
@@ -58,17 +56,24 @@ export class ResearchCard {
     this.path = expandHome(RESEARCH_CACHE_FILE, homedir(), hostPlatform());
   }
 
+  private get t() { return texts(this.deps.uiLanguage()); }
+  private get locale() { return this.deps.uiLanguage() === "de" ? "de-DE" : "en-US"; }
+
+  private ageOf(ms: number): string {
+    return formatAge(Math.max(0, (Date.now() - ms) / 1000), this.t);
+  }
+
   start(): void {
     this.stopped = false;
     // Schließt die View, ohne stop() zu rufen, räumt Obsidian trotzdem auf.
     this.owner.register(() => this.stop());
     this.lastKey = this.settingsKey();
-    this.render();
+    this.redraw();
     this.unsubscribe = this.deps.onSettingsChange(() => {
       const key = this.settingsKey();
       if (key === this.lastKey) return;
       this.lastKey = key;
-      this.render();
+      this.redraw();
       void this.tick();
     });
     // Fenster des Containers, nicht des Hauptfensters (Pop-out): Timer-IDs gelten pro Fenster.
@@ -103,7 +108,7 @@ export class ResearchCard {
     if (this.stopped) return;
     this.setCache(cache);
     this.loaded = true;
-    this.render();
+    this.redraw();
     await this.tick();
   }
 
@@ -133,7 +138,7 @@ export class ResearchCard {
       // „Lädt …“ nur, wenn wirklich abgefragt wird: Der Takt und jeder Tab-Wechsel prüfen, meist ist nichts fällig.
       if (due.length > 0) {
         this.busy = true;
-        this.render();
+        this.redraw();
       }
       for (const s of due) {
         lastAttemptAt = Date.now();
@@ -141,7 +146,7 @@ export class ResearchCard {
         cache = await updateResearchCache(this.path, (c) => mergeSection(c, s, outcome, Date.now(), firstRun));
         if (this.stopped) return;
         this.setCache(cache);
-        this.render();
+        this.redraw();
       }
       // Abschnitte entfernter Suchen fallen erst hier aus der Datei; nur schreiben, wenn sich etwas ändert.
       if (serializeResearchCache(pruneSections(cache, searches)) !== serializeResearchCache(cache)) {
@@ -149,36 +154,37 @@ export class ResearchCard {
         this.setCache(cache);
       }
     } catch (fehler) {
-      new Notice(`Research nicht aktualisiert: ${fehler instanceof Error ? fehler.message : String(fehler)}`);
+      new Notice(this.t["research.updateFailed"](fehler instanceof Error ? fehler.message : String(fehler)));
     } finally {
       runLock = false;
       this.busy = false;
-      if (!this.stopped) this.render();
+      if (!this.stopped) this.redraw();
     }
   }
 
-  private render(): void {
+  redraw(): void {
     if (this.stopped) return;
     const el = this.el;
     el.empty();
     const settings = this.deps.settings();
-    const parsed = parseSearches(settings.researchSearches);
+    const t = this.t;
+    const parsed = parseSearches(settings.researchSearches, t);
     const cache = pruneSections(this.cache, parsed.searches);
 
     const head = el.createDiv({ cls: "cockpit-card-head cockpit-research-head" });
-    head.createSpan({ text: "Research", cls: "cockpit-card-title" });
-    const stand = cache.fetched_at === null ? "Noch nie geladen" : `Stand ${ageOf(cache.fetched_at)}`;
-    head.createSpan({ text: this.loaded ? stand : "Wird gelesen ...", cls: "cockpit-card-date" });
-    const button = head.createEl("button", { text: this.busy ? "Lädt …" : "Neu laden", cls: "cockpit-research-reload" });
+    head.createSpan({ text: t["research.title"], cls: "cockpit-card-title" });
+    const stand = cache.fetched_at === null ? t["research.never"] : t["usage.updated"](this.ageOf(cache.fetched_at));
+    head.createSpan({ text: this.loaded ? stand : t["usage.loading"], cls: "cockpit-card-date" });
+    const button = head.createEl("button", { text: this.busy ? t["research.loading"] : t["research.refresh"], cls: "cockpit-research-reload" });
     button.disabled = this.busy;
     button.addEventListener("click", () => void this.run(true));
 
     const body = el.createDiv({ cls: "cockpit-card-body cockpit-research" });
     for (const e of parsed.errors) {
-      body.createDiv({ text: `Suche in Zeile ${e.line} ungültig: ${e.reason} (Einstellungen → Research)`, cls: "cockpit-hint cockpit-research-error" });
+      body.createDiv({ text: t["research.parseError"](e.line, e.reason), cls: "cockpit-hint cockpit-research-error" });
     }
     if (this.loaded && cache.sections.length === 0) {
-      body.createDiv({ text: "Noch kein Stand. Neu laden fragt GitHub ab.", cls: "cockpit-hint" });
+      body.createDiv({ text: t["research.empty"], cls: "cockpit-hint" });
       return;
     }
     const fresh = newIds(cache);
@@ -187,11 +193,12 @@ export class ResearchCard {
 
   private renderSection(body: HTMLElement, section: ResearchSection, fresh: Set<number>): void {
     const box = body.createDiv({ cls: "cockpit-research-section" });
-    const label = section.sort === "updated" ? "zuletzt aktualisiert" : "Sterne";
+    const t = this.t;
+    const label = section.sort === "updated" ? t["research.updated"] : t["research.stars"];
     box.createDiv({ text: `${section.query} (${label})`, cls: "cockpit-research-heading" });
     if (section.error !== undefined) {
-      const stand = section.fetched_at === null ? "Noch kein Stand" : `Stand von ${clock(section.fetched_at)}`;
-      box.createDiv({ text: `⚠ ${section.error}. ${stand}`, cls: "cockpit-research-error" });
+      const stand = section.fetched_at === null ? t["research.noData"] : t["research.asOf"](new Date(section.fetched_at).toLocaleTimeString(this.locale, { hour: "2-digit", minute: "2-digit" }));
+      box.createDiv({ text: `⚠ ${researchErrorText(section.error, this.deps.uiLanguage())}. ${stand}`, cls: "cockpit-research-error" });
     }
     for (const item of section.items) this.renderItem(box, item, fresh.has(item.id));
   }
@@ -200,9 +207,9 @@ export class ResearchCard {
     const row = box.createDiv({ cls: "cockpit-research-item" });
     if (isNew) {
       const check = row.createEl("input", { type: "checkbox", cls: "cockpit-research-check" });
-      check.setAttribute("aria-label", "Als gesehen abhaken");
+      check.setAttribute("aria-label", this.t["research.markSeen"]);
       check.addEventListener("change", () => void this.markSeen(item.id));
-      row.createSpan({ text: "neu", cls: "cockpit-research-new" });
+      row.createSpan({ text: this.t["research.new"], cls: "cockpit-research-new" });
     }
     // Kein Anker-Element: Die Adresse stammt von außen, geöffnet wird nur, was safeRepoUrl durchlässt.
     const name = row.createSpan({ text: item.full_name, cls: "cockpit-research-name" });
@@ -216,21 +223,21 @@ export class ResearchCard {
     name.addEventListener("keydown", (e) => {
       if (e.key === "Enter") open();
     });
-    row.createSpan({ text: `★ ${de(item.stargazers_count)}`, cls: "cockpit-research-stars" });
+    row.createSpan({ text: `★ ${item.stargazers_count.toLocaleString(this.locale)}`, cls: "cockpit-research-stars" });
     // Beschreibung stammt von außen: nur als Text setzen, nie als HTML.
     const desc = row.createSpan({ text: item.description, cls: "cockpit-research-desc" });
     if (item.description !== "") desc.setAttribute("title", item.description);
     const pushed = Date.parse(item.pushed_at);
-    row.createSpan({ text: Number.isNaN(pushed) ? "" : ageOf(pushed), cls: "cockpit-research-age" });
+    row.createSpan({ text: Number.isNaN(pushed) ? "" : this.ageOf(pushed), cls: "cockpit-research-age" });
   }
 
   private async markSeen(id: number): Promise<void> {
     try {
       const cache = await updateResearchCache(this.path, (c) => markSeen(c, id));
       this.setCache(cache);
-      this.render();
+      this.redraw();
     } catch (fehler) {
-      new Notice(`Research: Abhaken nicht gespeichert: ${fehler instanceof Error ? fehler.message : String(fehler)}`);
+      new Notice(this.t["research.markFailed"](fehler instanceof Error ? fehler.message : String(fehler)));
     }
   }
 }

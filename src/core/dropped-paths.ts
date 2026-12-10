@@ -1,3 +1,5 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 import type { Platform } from "./platform-path";
 
 /** Braucht der Pfad die Anführungsform `@"…"`? Ja bei Leerzeichen (sonst endet das Wort dort) und Backslash. */
@@ -51,16 +53,16 @@ function shownPart(pfad: string, platform: Platform): string {
 }
 
 /** Meldung für abgelehnte Pfade, je Pfad ab dem Teil mit `"` (steckt es in einem Ordner, steht der Ordner mit da). Nichts abgelehnt: null. */
-function rejectedNotice(rejected: string[], platform: Platform): string | null {
+function rejectedNotice(rejected: string[], platform: Platform, t: Texts): string | null {
   if (rejected.length === 0) return null;
   const namen = rejected.map((pfad) => shownPart(pfad, platform)).join(", ");
   return rejected.length === 1
-    ? `Pfad mit " kann Claude nicht als @-Erwähnung lesen: ${namen}`
-    : `Claude kann Pfade mit " nicht als @-Erwähnung lesen: ${namen}`;
+    ? t["dialog.dropOne"](namen)
+    : t["dialog.dropMany"](namen);
 }
 
 /** Drop vorbereiten: lesbare Pfade als Text, die übrigen als Meldung. Ein abgelehnter Pfad hält die anderen nicht auf. */
-export function planDrop(paths: string[], platform: Platform = "darwin"): DropPlan {
+export function planDrop(paths: string[], platform: Platform = "darwin", t: Texts = texts("de")): DropPlan {
   const { accepted, rejected } = splitDroppedPaths(paths, platform);
-  return { text: formatDroppedPaths(accepted, platform), notice: rejectedNotice(rejected, platform) };
+  return { text: formatDroppedPaths(accepted, platform), notice: rejectedNotice(rejected, platform, t) };
 }

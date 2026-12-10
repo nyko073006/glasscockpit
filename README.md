@@ -4,18 +4,16 @@ English | [Deutsch](README.de.md)
 
 ![Cockpit view with example data](docs/images/cockpit.png)
 
-Glasscockpit is an Obsidian plugin that runs [Claude Code](https://code.claude.com) sessions as terminal tabs inside your vault. A dashboard shows usage limits, context size, vault status and GitHub search results, either as cards or as a cockpit picture. Its "Heute" (today) card puts the points of today's briefing, due reminders from the macOS Reminders app (optional) and your task list into one list; points ticked there are ticked in the rendered briefing too, while the briefing file itself stays unchanged. The photo above uses example data.
+Glasscockpit runs [Claude Code](https://code.claude.com), [Codex](https://developers.openai.com/codex/cli), and custom commands in terminal tabs inside your Obsidian vault. A dashboard shows usage limits, context size, vault status and GitHub search results, either as cards or as a cockpit picture. Its "Heute" (today) card puts the points of today's briefing, due reminders from the macOS Reminders app (optional) and your task list into one list; points ticked there are ticked in the rendered briefing too, while the briefing file itself stays unchanged. The photo above uses example data.
 
 Glasscockpit was inspired by the Agentic OS plugin from skaile.de and is an independent rebuild with its own code.
 
-The plugin's settings and labels are in German. There is no English interface yet.
-
 ## Features
 
-- **Sessions as tabs:** Claude Code and shells run as terminal tabs in Obsidian, per project folder or in your home folder.
+- **Sessions as tabs:** Start Claude Code, Codex, a custom command, or a shell from Obsidian.
 - **Dashboard:** usage limits, context size, today's tokens, the "Heute" (today) card, tasks, vault status, briefing, radars and GitHub searches, as cards or as a cockpit picture.
 - **Resume handoffs:** open handoff notes show up as "Weiter" (continue) and start the next session in the right repo.
-- **Alerts:** banner, sound and Telegram when a session finishes or asks a question, quiet while agents are still running in the background.
+- **Alerts:** Mark the tab or receive a sound, banner, or Telegram message when Claude finishes or asks a question. Codex offers the same alerts on macOS after hook approval.
 - **Launcher:** skills, agents and slash commands from the command palette, effort for the next session.
 - **Terminal comfort and protection:** open and edit paths with Cmd+click (Ctrl+click on Windows), click `/clear`, minimum contrast, IDE bridge, excluded files closed to Claude.
 
@@ -23,7 +21,7 @@ The plugin's settings and labels are in German. There is no English interface ye
 
 - macOS on Apple Silicon (Intel Macs are untested), or Windows (see "Windows" below).
 - Obsidian 1.13 or newer (desktop only).
-- The Claude Code CLI (`claude`), installed and logged in.
+- Install and sign in to the CLI you want to use: Claude Code (`claude`) or Codex (`codex`). Codex alerts were tested with CLI 0.175.0. Custom commands need their own executable.
 - `jq`, for the status line (optional, see "First steps").
 
 ## Windows
@@ -62,20 +60,26 @@ Windows is supported alongside macOS, with these differences.
 
 ## First steps
 
-Open the command palette and run "Neue Claude-Sitzung" (new Claude session) or "Dashboard öffnen" (open dashboard). Settings are under Settings, Glasscockpit.
+Open the command palette and choose “New session”, then choose a program and a working folder. To see the dashboard, choose “Open dashboard”.
 
-The most useful commands in the palette (names are German):
+### Language and programs
+
+In Settings → Glasscockpit, use “Sprache / Language” to follow Obsidian or choose German or English. Existing vaults keep German on their first upgrade. Reload Obsidian to update the names in the command palette.
+
+Codex appears in “New session” when Glasscockpit finds it in your login shell’s PATH. Add named command lines under “Custom commands”, then choose a default under “Default program”. A custom command opens a regular terminal with file links and image paste. The tab keeps its command line when you rename or remove the template. The next restart runs that line again.
+
+Useful commands in the English palette:
 
 | Command | What it does |
 |---|---|
-| Neue Sitzung | Menu with project folders and open handoffs. |
-| Neue Claude-Sitzung, … im Home | Start Claude in the vault or in your home folder. |
-| Neue Shell | Terminal without Claude. |
-| Dashboard öffnen, Cockpit-Ansicht öffnen | Dashboard as cards or as the cockpit picture. |
-| Skill starten, Agent starten, Slash-Befehl einfügen | Launcher for the most recently active session. |
-| Auswahl an Claude erwähnen | Send the selected passage of the note as an @-mention (needs the IDE bridge). |
-| Letzten Codeblock kopieren | Copy the last code block of the answer to the clipboard. |
-| Sitzung frisch starten | New Claude conversation in the same tab, the old one is kept. |
+| New session | Choose a program and folder. Claude also offers open handoffs. |
+| New Claude session, New Claude session in home folder | Start Claude in the vault or home folder. |
+| New Codex session | Choose a folder and start Codex. |
+| New session with a custom command | Choose one of your saved command lines and a folder. |
+| New shell | Open a shell tab. |
+| Open dashboard, Open cockpit view | Show the dashboard as cards or as the cockpit picture. |
+| Copy session ID | Copy the Claude ID or a known Codex ID. |
+| Copy last code block | Copy the last code block from a Claude response. |
 
 Most vault-related settings start empty. Empty means "not set up", never an error. The matching card or field then shows "aus" or "nicht eingerichtet" and the plugin reads nothing for it:
 
@@ -92,13 +96,13 @@ Telegram, the research searches and the other switches have their own defaults, 
 
 ### Status line
 
-Claude Code can show a status line. This repo ships one that also feeds the usage card, the token counter and the context gauge. It needs `jq`.
+Claude Code can show a status line. This repo ships one that also feeds the usage card, the token counter and the context gauge. It needs `jq`. With Node.js 22.18 or later and a signed-in Claude Code CLI that supports `get_usage`, it also shows reported weekly Fable usage. Depending on your account, you may see the 5-hour limit, Fable, both, or neither. Each has its own reset time. Usage refreshes in the background at most once every five minutes per session. Without the helper, the existing 5-hour display still works.
 
 ```sh
 npm run deploy:statusline
 ```
 
-This copies `statusline/statusline-command.sh` to `~/.claude/statusline-command.sh`. It replaces a file that already exists there. Then point Claude Code at it in `~/.claude/settings.json`:
+This copies `statusline/statusline-command.sh` to `~/.claude/statusline-command.sh`. It installs `fable-usage.mjs` alongside it and replaces existing copies. Then point Claude Code at it in `~/.claude/settings.json`:
 
 ```json
 { "statusLine": { "type": "command", "command": "~/.claude/statusline-command.sh", "refreshInterval": 30 } }
@@ -185,6 +189,12 @@ The switch "Rechteabfragen überspringen" is off by default.
 
 The switch applies to sessions started after you change it. Running sessions keep their mode.
 
+## Codex alerts and resuming sessions
+
+When you first launch Codex from Glasscockpit on macOS, Codex asks you to review the new hooks. Review the individual entries and trust the Glasscockpit hooks if you want alerts for completed turns, approval prompts and questions. Codex remembers your decision for the current hook definitions. You can continue using the terminal tab if you skip hook approval.
+
+With “Resume conversations” on, Glasscockpit resumes the known Codex session after you restart Obsidian. If no session ID was saved, Codex opens its session picker for that folder. On Windows, Codex uses the picker and Glasscockpit does not install signal hooks. The separate “Codex: Skip permission prompts” switch is off by default. Turning it on launches Codex with approvals and sandboxing disabled.
+
 ## Excluded files stay closed to Claude
 
 Files and folders listed in Obsidian under Settings → Files and links → Excluded files are blocked for every Claude session that Glasscockpit starts, whatever folder the session runs in. Claude can neither read nor edit them, including with `cat`. The plugin hands the rules to each session with `--settings`; your own Claude settings files stay untouched. A grey line at the start of a session says how many entries are blocked.
@@ -200,7 +210,7 @@ Files and folders listed in Obsidian under Settings → Files and links → Excl
 This follows the disclosure rules of the Obsidian developer policies.
 
 **Runs programs.**
-- `claude` in a terminal session, and your `$SHELL` for shell sessions. On macOS the plugin starts your login shell once on load (`$SHELL -i -l -c`) to read `PATH` and `LANG`.
+- `claude`, `codex`, and the custom executables you choose for terminal tabs. Shell tabs use your `$SHELL`. On macOS, the optional Codex hooks use the system Perl to write local signals. On macOS the plugin starts your login shell once on load (`$SHELL -i -l -c`) to read `PATH` and `LANG`.
 - `git pull --ff-only` in the briefing folder, only if you set one (every 5 minutes by default, while a dashboard is open).
 - `git status` in your project folders, for the repo panel. No fetch.
 - On macOS: `afplay` for the alert sound, `xattr` for the quarantine flag, `ps` to find the parent process for the IDE bridge, `ioreg` for the idle time (Telegram).
@@ -216,29 +226,34 @@ This follows the disclosure rules of the Obsidian developer policies.
 - Paths shown in the terminal: on hover only a `stat` on the paths of that line, the content only after Cmd+click (switch "Pfade per Cmd+Klick öffnen").
 
 **Writes outside the vault.**
+- The status line stores quota snapshots and refresh timestamps under the active Claude profile’s `cockpit/fable/` directory. Its shared `usage.json` lives in that profile’s `cockpit/` directory.
 - `~/.claude/cockpit/tokens-today.json` (today's output tokens for the status line, not written on Windows; switch "Tokens für die Statuszeile schreiben", on by default), `thresholds.json` (context thresholds from your settings) and `research.json` (cache of GitHub results).
 - The file you save with Cmd+S in the file viewer, and only that one (switch "Pfade per Cmd+Klick öffnen", on by default). It is written to a temporary file in the same folder, which is then renamed.
 - `~/.claude/ide/<port>.lock`: lock file of the IDE bridge (switch "IDE-Brücke", on by default). It lets Claude sessions started by the plugin see your selection and open notes. The server listens on `127.0.0.1` only. The lock file is removed on exit.
-- `npm run deploy:statusline` writes `~/.claude/statusline-command.sh`. You run that yourself.
+- `npm run deploy:statusline` writes `~/.claude/statusline-command.sh` and the adjacent `fable-usage.mjs` helper. You run that yourself.
 - `npm run deploy:hook` writes `~/.claude/hooks/clearable-banner.py` and `~/.claude/hooks/clear-sicherung.py`; you run that yourself too. The banner hook reads `~/.claude/cockpit/thresholds.json`, `sessions/*.json` and the session transcript, and appends a log to `~/.claude/hooks/clearable-banner.log`.
 - `clear-sicherung.py`, only if you register it as a SessionEnd hook: reads `~/.claude/cockpit/thresholds.json` (handoff prefix) and the transcript of the ending session, writes the two fields `vorgaenger_session` and `vorgaenger_transkript` into the handoff file named in its last handoff block (via a temporary file that is then renamed; everything else in the file stays byte for byte), and appends one line per session end to `~/.claude/cockpit/clear-log.jsonl` (time, reason, session ID, transcript path, working folder, handoff path, whether it was stamped, and an error text if one occurred).
 
 **Writes inside the vault.** The plugin's `data.json` (settings, session list, the briefing points ticked in the "Heute" card or in the briefing, the ticked reminders, and the tasks ticked in the "Heute" card (text, simplified); each of the three lists stays until you tick an item of the same kind again on a later day), the folder `native/darwin-<arch>/` (on Windows `native/win32-<arch>/`) inside the plugin folder when you press "Binärdateien laden" (plus a temporary folder `.native-download-*` there while it runs, removed afterwards), the task file when you press "Anlegen", tick a task or add one in the "Heute" card, and the result of `git pull` in the briefing folder. On Windows also `.sessions/<id>.settings.json` in the plugin folder, one settings file per Claude session. The plugin removes these files when the session is stopped and when it loads and unloads. After a crash they stay until the next start.
 
 **Network.**
+- The optional macOS status line asks the signed-in Claude CLI for account usage in the background. The request contains no model prompt.
 - GitHub search (`api.github.com/search/repositories`) for the Research card, without a token. It sends your search lines from the settings and nothing else. Without a token GitHub allows 10 searches per minute.
 - Telegram (`api.telegram.org`), only if you enable "Telegram, wenn eine Sitzung fertig ist" or "…eine Frage hat" (both off by default). It sends a short status text.
 - Binary download, only when you press "Binärdateien laden" in the settings, never automatically: one ZIP (about 40 KB) with the compiled `node-pty` for your computer from `github.com/nyko073006/glasscockpit/releases/download/<plugin version>/glasscockpit-native-<darwin|win32>-<arch>.zip`. The plugin sends no data beyond the request itself. The address is fixed in the code. Before anything is installed, every file of the download is compared against a SHA256 list that is built into the plugin (no extra files, no symbolic links, every checksum must match); on any mismatch nothing is changed. The downloaded files are native code that Obsidian then loads, so the checksums are the safeguard: they come from the plugin itself, not from the download.
-- Claude Code itself talks to Anthropic. That is the `claude` program, not this plugin.
+- Claude Code and Codex connect to their own providers from their CLI processes. Glasscockpit processes the local Codex signal file and uses the notification settings you choose.
 
 **No telemetry.** The plugin sends no usage data, no analytics and no crash reports.
 
 **No affiliation.** Glasscockpit is not connected to Anthropic or Obsidian and not endorsed by either. "Claude" and "Obsidian" are trademarks of their respective owners.
 
+## Upgrading from 0.4.2
+
+Before returning to 0.4.2, close any Codex and custom-command tabs. Version 0.4.2 discards those session records and can reopen their tabs as Claude sessions.
+
 ## Limits
 
 - macOS and Windows only. `native/` holds binaries for Apple Silicon (arm64) and Intel (x64) on macOS and for x64 and ARM64 on Windows; the loader picks by system and architecture. On macOS the arm64 build is the tested one, x64 is untested inside Obsidian. Windows has no status line, no limits and no sandbox yet (see "Windows").
-- The interface is German.
 - Parts of the IDE bridge use an unofficial protocol of Claude Code and may break with an update. Errors only go to the developer console.
 - Some behavior can only be checked inside Obsidian. Tests cover the logic, not the whole plugin.
 

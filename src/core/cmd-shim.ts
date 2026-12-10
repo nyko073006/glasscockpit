@@ -30,3 +30,12 @@ export function escapeCmdCommand(shim: string): string {
 export function cmdShimCommandLine(shim: string, args: readonly string[]): string {
   return `/d /s /c "${[escapeCmdCommand(shim), ...args.map(escapeCmdArgument)].join(" ")}"`;
 }
+
+/** Eine Batch-Datei übernimmt Anführungszeichen in %1 und kann Argumente über %* weitergeben. */
+export function cmdBatchCommandLine(script: string, args: readonly string[]): string | null {
+  const values = [script, ...args];
+  // Prozent-Expansion und verschachtelte Anführungszeichen hängen von der weiteren Verarbeitung im Skript ab.
+  if (values.some((value) => /[%!"\r\n]/.test(value) || value.includes("\0"))) return null;
+  const [quotedScript, ...quotedArgs] = values.map((value) => `"${value}"`);
+  return `/d /e:on /v:off /s /c "${[quotedScript, ...quotedArgs].join(" ")}"`;
+}

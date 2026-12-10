@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
 const src = (rel: string): string => readFileSync(join(ROOT, rel), "utf8");
 
@@ -52,7 +53,7 @@ describe("Abend 18 Verkabelung: main.ts", () => {
   });
 
   it("Effort: die gewählte Stufe direkt, gespeichert über store.updateSetting; Telegram über toggledTelegram, beide Schalter in einem updateSettings", () => {
-    expect(main).toMatch(/setEffort:\s*\(step\)\s*=>\s*\{\s*const result = store\.updateSetting\("nextEffort", step\)/);
+    expect(main).toMatch(/setEffort:\s*\(step\)\s*=>\s*\{\s*if \(!this\.claudeControlsAvailable\(\)\) return;\s*const result = store\.updateSetting\("nextEffort", step\)/);
     expect(main).toMatch(/store\.updateSetting\("nextEffort"/);
     expect(main).toMatch(/toggledTelegram\(store\.settings\(\)\)/);
     expect(main).toMatch(/store\.updateSettings\(\{\s*telegramOnDone: on,\s*telegramOnQuestion: on\s*\}\)/);
@@ -64,21 +65,23 @@ describe("Abend 18 Verkabelung: main.ts", () => {
     expect(main).toMatch(/store\.updateSettings\(\{\s*alertSound: on,\s*alertBanner: on\s*\}\)/);
     expect(main).not.toMatch(/updateSetting\("alert(Sound|Banner)"/);
     expect(main).toMatch(/toggleSound:\s*\(\)\s*=>\s*\{\s*this\.toggleSound\(store\)/);
-    expect(main).toMatch(/id:\s*"toggle-sound",\s*name:\s*"Ton an\/aus"/);
-    expect(main).toMatch(/new Notice\(`Ton \$\{on \? "an" : "aus"\}`\)/);
+    expect(main).toMatch(/id:\s*"toggle-sound",\s*name:\s*commandTexts\["command\.toggle-sound"\]/);
+    expect(main).toMatch(/new Notice\(t\["main\.sound"\]\(on \? t\["main\.on"\] : t\["main\.off"\]\)\)/);
   });
 
   it("newSession (Plus auf dem Knauf) öffnet denselben Dialog wie der Command „Neue Sitzung“", () => {
     expect(main).toMatch(/newSession:\s*\(\)\s*=>\s*\{\s*void this\.openNewSessionModal\(store\)/);
-    expect(main).toMatch(/id:\s*"new-session",\s*name:\s*"Neue Sitzung",\s*callback:\s*\(\)\s*=>\s*\{\s*void this\.openNewSessionModal\(store\)/);
-    expect(main).toMatch(/private async openNewSessionModal\(store: SessionStore\): Promise<void> \{[\s\S]*?new NewSessionModal\(/);
-    expect(src("src/host/cockpit-layout.ts")).toMatch(/makeButton\("newSession",\s*"Neue Sitzung",\s*\(\)\s*=>\s*actions\?\.newSession\(\)\)/);
+    expect(main).toMatch(/id:\s*"new-session",\s*name:\s*commandTexts\["command\.new-session"\],\s*callback:\s*\(\)\s*=>\s*\{\s*void this\.openNewSessionModal\(store\)/);
+    expect(main).toMatch(/private async openNewSessionModal\(store: SessionStore, program\?: SessionProgram, onlyCustom = false\): Promise<void> \{[\s\S]*?new NewSessionModal\(/);
+    expect(src("src/host/cockpit-layout.ts")).toMatch(/makeButton\("newSession",\s*\(\)\s*=>\s*actions\?\.newSession\(\)\)/);
   });
 
   it("der Dialog sortiert den Vault nach oben (vaultFirst über getSuggestions)", () => {
     const modal = src("src/host/new-session-modal.ts");
-    expect(modal).toMatch(/getSuggestions\(query: string\)/);
-    expect(modal).toMatch(/vaultFirst\(super\.getSuggestions\(query\)/);
+    const base = src("src/host/localized-suggest-modal.ts");
+    expect(base).toContain("const matches = this.orderedSuggestions(query)");
+    expect(base).toContain("return super.getSuggestions(query)");
+    expect(modal).toContain("vaultFirst(super.orderedSuggestions(query)");
   });
 
   it("neue Sitzungen kommen als Tab in die Gruppe der jüngsten Sitzung (planNewSessionPlacement), nur ohne Sitzung als Split", () => {
@@ -94,8 +97,8 @@ describe("Abend 18 Verkabelung: main.ts", () => {
   });
 
   it("Commands „Effort für nächste Sitzung“ und „Telegram an/aus“", () => {
-    expect(main).toMatch(/id:\s*"next-effort",\s*name:\s*"Effort für nächste Sitzung"/);
-    expect(main).toMatch(/id:\s*"toggle-telegram",\s*name:\s*"Telegram an\/aus"/);
+    expect(main).toMatch(/id:\s*"next-effort",\s*name:\s*commandTexts\["command\.next-effort"\]/);
+    expect(main).toMatch(/id:\s*"toggle-telegram",\s*name:\s*commandTexts\["command\.toggle-telegram"\]/);
   });
 
   it("der Launcher bekommt die Stufe aus den Einstellungen bei jedem Start frisch", () => {
@@ -105,7 +108,9 @@ describe("Abend 18 Verkabelung: main.ts", () => {
   it("Repo-Ampel im Takt des Pulls: PullController ruft nach dem Lauf, kein eigener Timer für Git", () => {
     expect(main).toMatch(/afterPull:\s*\(\)\s*=>\s*\{[^}]*repoScan\.run\(\)/);
     expect(main).toMatch(/new RepoScan\(/);
-    expect(main.match(/setInterval\(/g)?.length).toBe(2);
+    const codexTimer = "window.setInterval(pollCodex, CODEX_SIGNAL_POLL_MS)";
+    expect(main).toContain(codexTimer);
+    expect(main.replace(codexTimer, "").match(/setInterval\(/g)?.length).toBe(2);
     const pull = src("src/host/git-pull.ts");
     expect(pull).toMatch(/finally\s*\{\s*try\s*\{\s*this\.deps\.afterPull\?\.\(\)/);
     expect(pull).toMatch(/hasDashboard\(\): boolean/);
@@ -164,7 +169,7 @@ describe("Abend 18 Verkabelung: View und Layout-Controller", () => {
 });
 
 describe("Abend 18 Verkabelung: Einstellungsseite", () => {
-  const tab = src("src/host/settings-tab.ts");
+  const tab = settingsTabSource();
   const section = (name: string): string => {
     const marker = `this.group("${name}", [`;
     const start = tab.indexOf(marker);

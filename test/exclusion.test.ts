@@ -1,3 +1,4 @@
+import { en } from "../src/core/texts/en";
 import { describe, expect, it } from "vitest";
 import {
   MAX_RULES_PER_FILTER, escapeGlob, excludedTargets, exclusionNotice, exclusionRules, exclusionSettings, isExcluded,
@@ -346,4 +347,10 @@ describe("planExclusion unter win32 (Abend 42)", () => {
   it("UNC-Vault ohne Einträge in der Liste: keine Meldung (nichts zu sperren)", () => {
     expect(planExclusion({ ...input, vaultAbs: "\\\\srv\\share\\V", raw: undefined })).toEqual({ settings: {}, notice: null, filters: [] });
   });
+});
+
+it("lokalisiert zusammengesetzte Ausschlussgründe und belässt das Muster unverändert", () => {
+  const result = planExclusion({ enabled: true, sandbox: false, raw: ["Privat", "/[/"], entries: [], vaultAbs: "/Vault" }, en);
+  expect(result.notice).toContain("Exclusions active:");
+  expect(result.notice).toContain("invalid pattern /[/");
 });

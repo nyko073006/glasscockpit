@@ -11,7 +11,8 @@ import { Observable } from "../core/observable";
 import { formatPullStatus, type PullSnapshot } from "../core/pull-state";
 import type { ReminderDone } from "../core/session-model";
 import type { CockpitSettings } from "../core/settings";
-import { OPEN_SETTINGS_TEXT, UNSET_TEXT, isUnset, unsetHint } from "../core/unset";
+import { type Language, texts } from "../core/i18n";
+import { isUnset, unsetHint } from "../core/unset";
 import { type TokenCounter, localDayString } from "../core/usage";
 import type { LaunchEntry } from "../core/discovery";
 import { type RenderedBriefing, renderBriefingWithChecks } from "./briefing-checks";
@@ -26,6 +27,7 @@ import { UsageCard } from "./usage-card";
 
 /** Was die View vom Plugin bekommt. Pull-Zustand und Senden gehören dem Plugin. */
 export interface DashboardDeps {
+  uiLanguage: () => Language;
   settings: () => CockpitSettings;
   onSettingsChange: (cb: (s: CockpitSettings) => void) => () => void;
   pull: PullController;
@@ -64,9 +66,6 @@ export interface DashboardDeps {
 }
 
 type Listing = { kind: "ok"; days: string[] } | { kind: "missing" } | { kind: "unset" };
-
-const clock = (ms: number): string =>
-  new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 
 /**
  * Dashboard: Kopf mit Pull-Status, darunter die Karten. Je nach Einstellung `dashboardLayout` als Liste (Karten
@@ -110,12 +109,15 @@ export class DashboardView extends ItemView {
     this.deps = deps;
   }
 
+  private clock = (ms: number): string =>
+    new Date(ms).toLocaleTimeString(this.deps.uiLanguage() === "de" ? "de-DE" : "en-US", { hour: "2-digit", minute: "2-digit" });
+
   getViewType(): string {
     return VIEW_TYPE_DASHBOARD;
   }
 
   getDisplayText(): string {
-    return "Cockpit-Dashboard";
+    return texts(this.deps.uiLanguage())["dashboard.title"];
   }
 
   getIcon(): string {
@@ -141,6 +143,8 @@ export class DashboardView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.opened = true;
+    let language = this.deps.uiLanguage();
+    const t = texts(language);
     const root = this.contentEl;
     root.empty();
     root.addClass("cockpit-dashboard");
@@ -148,18 +152,19 @@ export class DashboardView extends ItemView {
     // Kopf oben: unten rechts liegt Obsidians Statusleiste.
     const head = root.createDiv({ cls: "cockpit-dashboard-head" });
     this.headEl = head;
-    head.createEl("h4", { text: "Cockpit-Dashboard", cls: "cockpit-dashboard-title" });
+    const title = head.createEl("h4", { text: this.getDisplayText(), cls: "cockpit-dashboard-title" });
     this.statusEl = head.createSpan({ cls: "cockpit-pull-status" });
-    this.pullButton = head.createEl("button", { text: "Jetzt pullen", cls: "cockpit-pull-button" });
+    this.pullButton = head.createEl("button", { text: t["dashboard.pull.now"], cls: "cockpit-pull-button" });
     this.pullButton.addEventListener("click", () => void this.deps.pull.pullNow());
     // Nur bei „nicht eingerichtet“ sichtbar: Sprung in die Einstellungen wie auf den anderen Karten.
-    this.pullSettingsButton = head.createEl("button", { text: OPEN_SETTINGS_TEXT, cls: "cockpit-unset-open" });
+    this.pullSettingsButton = head.createEl("button", { text: t["dashboard.openSettings"], cls: "cockpit-unset-open" });
     this.pullSettingsButton.hidden = true;
     this.pullSettingsButton.addEventListener("click", () => this.deps.actions.openSettings());
     this.cardEl = root.createDiv({ cls: "cockpit-card" });
     // Unter der Briefing-Karte: Usage, Heute, Skills, zuletzt Research.
-    this.usage = new UsageCard(this, root.createDiv({ cls: "cockpit-card" }), { counter: this.deps.counter });
+    this.usage = new UsageCard(this, root.createDiv({ cls: "cockpit-card" }), { counter: this.deps.counter, uiLanguage: this.deps.uiLanguage });
     this.tasks = new TasksCard(this, root.createDiv({ cls: "cockpit-card" }), {
+      uiLanguage: this.deps.uiLanguage,
       settings: this.deps.settings,
       onSettingsChange: this.deps.onSettingsChange,
       now: () => new Date(),
@@ -177,7 +182,9 @@ export class DashboardView extends ItemView {
         this.app.workspace.requestSaveLayout();
       },
     });
-    this.skillsCard = new SkillsCard(this, root.createDiv({ cls: "cockpit-card" }), {
+    const skillsEl = root.createDiv({ cls: "cockpit-card" });
+    this.skillsCard = new SkillsCard(this, skillsEl, {
+      uiLanguage: this.deps.uiLanguage,
       settings: this.deps.settings,
       onSettingsChange: this.deps.onSettingsChange,
       discover: this.deps.discoverSkills,
@@ -186,6 +193,7 @@ export class DashboardView extends ItemView {
       run: this.deps.runSkill,
     });
     this.research = new ResearchCard(this, root.createDiv({ cls: "cockpit-card" }), {
+      uiLanguage: this.deps.uiLanguage,
       settings: this.deps.settings,
       onSettingsChange: this.deps.onSettingsChange,
       openUrl: this.deps.openUrl,
@@ -211,7 +219,25 @@ export class DashboardView extends ItemView {
     }));
     // Anderer Briefing-Ordner, Schalter der Briefing-Punkte oder Überschrift: neu laden, ohne auf ein Vault-Ereignis zu warten.
     this.register(this.deps.onSettingsChange((s) => {
-      if (briefingLoadKey(s) !== this.loadedKey) this.reload?.();
+      const next = this.deps.uiLanguage();
+      if (next !== language) {
+        language = next;
+        const t = texts(next);
+        const displayTitle = this.getDisplayText();
+        title.setText(displayTitle);
+        this.pullButton?.setText(t["dashboard.pull.now"]);
+        this.pullSettingsButton?.setText(t["dashboard.openSettings"]);
+        (this.leaf as WorkspaceLeaf & { updateHeader?: () => void }).updateHeader?.();
+        // updateHeader aktualisiert den Tab, die Obsidian-Kopfzeile braucht ihren Text separat.
+        (this as { titleEl?: HTMLElement }).titleEl?.setText(displayTitle);
+        this.showPull(this.deps.pull.state.snapshot());
+        this.usage?.redraw();
+        this.tasks?.redraw();
+        this.skillsCard?.redraw();
+        this.research?.redraw();
+        this.reload?.cancel();
+        void this.loadBriefings();
+      } else if (briefingLoadKey(s) !== this.loadedKey) this.reload?.();
     }));
     // Erledigt-Stand des Tages geändert (feuert nur bei setBriefingDone, setReminderDone und setTaskDone, nicht beim Tageswechsel): Haken
     // neu zeichnen, entprellt. Der eigene Klick lädt sofort (onToggle). Der Tausch des gerenderten Elements läuft synchron;
@@ -228,6 +254,9 @@ export class DashboardView extends ItemView {
     this.usage.start();
     this.tasks.start();
     this.skillsCard.start();
+    const updateSkillsVisibility = () => { skillsEl.hidden = this.deps.feed().claudeControls === false; };
+    this.register(this.deps.onFeedChange(updateSkillsVisibility));
+    updateSkillsVisibility();
     this.research.start();
     // Die Cockpit-Ansicht (Bühne, Ausschnitt, Wechsel, Zoom) lebt im Controller; die Instrumente lesen dieselben Stände wie die
     // Karten (data der Karten, Briefing, Pull-Zustand, Sitzungen, Feed), jede Änderung zeichnet neu.
@@ -256,8 +285,9 @@ export class DashboardView extends ItemView {
       inputs: () => this.cockpitInputs(),
       feed: () => this.deps.feed(),
       actions: this.deps.actions,
+      uiLanguage: this.deps.uiLanguage,
       settings: this.deps.settings,
-      clock,
+      clock: this.clock,
       isExpanded: () => this.expanded,
       // Nur für den Zoom: nicht speichern (kein requestSaveLayout), die Liste behält ihren Zustand.
       setExpanded: (expanded) => {
@@ -326,7 +356,7 @@ export class DashboardView extends ItemView {
   }
 
   private showPull(s: PullSnapshot): void {
-    const { text, error } = formatPullStatus(s, clock);
+    const { text, error } = formatPullStatus(s, this.clock, texts(this.deps.uiLanguage()));
     this.statusEl?.setText(text);
     this.statusEl?.toggleClass("cockpit-pull-error", error);
     if (this.pullButton) this.pullButton.disabled = s.status === "running";
@@ -370,7 +400,7 @@ export class DashboardView extends ItemView {
         try {
           text = await this.app.vault.cachedRead(file);
         } catch (fehler) {
-          text = `Datei nicht lesbar: ${fehler instanceof Error ? fehler.message : String(fehler)}`;
+          text = texts(this.deps.uiLanguage())["dashboard.readError"](fehler instanceof Error ? fehler.message : String(fehler));
         }
         if (gen !== this.generation) return;
         const s = this.deps.settings();
@@ -386,6 +416,7 @@ export class DashboardView extends ItemView {
             text,
             marked: markBriefing(text, scan, doneKeys),
             boxes: scan.boxes,
+            unavailableHint: texts(this.deps.uiLanguage())["dashboard.checksUnavailable"],
             done: doneKeys,
             render,
             // Der Setzer meldet synchron onTodayChange und stößt die Entprellung an: verwerfen und sofort laden.
@@ -420,6 +451,7 @@ export class DashboardView extends ItemView {
     handleInternalLinks(this.app, rendered, {
       ziel: (e) => (e.target as HTMLElement | null)?.closest("a.internal-link")?.getAttribute("data-href") || null,
       quelle: () => path,
+      uiLanguage: this.deps.uiLanguage,
     });
     return { el: rendered, dispose: () => this.removeChild(component) };
   }
@@ -428,14 +460,15 @@ export class DashboardView extends ItemView {
     const card = this.cardEl;
     if (!card) return;
     card.empty();
+    const t = texts(this.deps.uiLanguage());
     const dir = this.deps.settings().briefingsDir;
     const head = card.createDiv({ cls: "cockpit-card-head" });
     head.createSpan({ text: this.expanded ? "▾" : "▸", cls: "cockpit-card-chevron" });
-    head.createSpan({ text: "Briefing", cls: "cockpit-card-title" });
+    head.createSpan({ text: t["dashboard.briefing"], cls: "cockpit-card-title" });
     let label: string;
-    if (this.listing.kind === "unset") label = UNSET_TEXT;
-    else if (this.listing.kind === "missing") label = `Ordner ${dir}/ fehlt`;
-    else label = this.selected ?? `Keine Briefings in ${dir}/`;
+    if (this.listing.kind === "unset") label = t["dashboard.unset"];
+    else if (this.listing.kind === "missing") label = t["dashboard.missingDir"](dir);
+    else label = this.selected ?? t["dashboard.noBriefings"](dir);
     head.createSpan({ text: label, cls: "cockpit-card-date" });
     head.addEventListener("click", () => {
       this.expanded = !this.expanded;
@@ -443,7 +476,7 @@ export class DashboardView extends ItemView {
       void this.loadBriefings();
     });
     if (this.selected !== null) {
-      const cont = head.createEl("button", { text: "Hiermit weiterarbeiten", cls: "cockpit-card-continue" });
+      const cont = head.createEl("button", { text: t["dashboard.continue"], cls: "cockpit-card-continue" });
       cont.addEventListener("click", (e) => {
         e.stopPropagation();
         const s = this.deps.settings();
@@ -454,8 +487,8 @@ export class DashboardView extends ItemView {
     if (this.listing.kind === "unset") {
       // Nicht eingerichtet: immer sichtbar (auch zugeklappt), mit Sprung in die Einstellungen; „Weiter“ gibt es ohne Ordner nicht.
       const hint = card.createDiv({ cls: "cockpit-card-body cockpit-unset-hint" });
-      hint.createSpan({ text: unsetHint("briefingsDir") });
-      const open = hint.createEl("button", { text: OPEN_SETTINGS_TEXT, cls: "cockpit-unset-open" });
+      hint.createSpan({ text: unsetHint("briefingsDir", t) });
+      const open = hint.createEl("button", { text: t["dashboard.openSettings"], cls: "cockpit-unset-open" });
       open.addEventListener("click", () => this.deps.actions.openSettings());
       return;
     }

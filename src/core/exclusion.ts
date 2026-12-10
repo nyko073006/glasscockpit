@@ -1,3 +1,5 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 // Obsidians „Ausgeschlossene Dateien“ als Leseverbote für Claude-Sitzungen (Abend 33), rein: Liste, Pfade und Vault-Pfad kommen vom Host.
 // Regeln wie Obsidian 1.14.4 (metadataCache.updateUserIgnoreFilters, gemessen 13.10.2026): Eintrag getrimmt, leere fallen weg;
 // länger als 2 Zeichen mit "/" vorn und hinten = regulärer Ausdruck aus dem Inneren, sonst Pfadanfang; beides ohne Groß-/Kleinschreibung.
@@ -20,14 +22,14 @@ export const MAX_RULES_PER_FILTER = 500;
 const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
 const GLOB_SPECIAL = /[\\*[\]{}()!]/g;
 
-export function parseIgnoreFilters(raw: unknown): { filters: IgnoreFilter[]; errors: string[] } {
+export function parseIgnoreFilters(raw: unknown, t: Texts = texts("de")): { filters: IgnoreFilter[]; errors: string[] } {
   if (raw === undefined || raw === null) return { filters: [], errors: [] };
-  if (!Array.isArray(raw)) return { filters: [], errors: ["Ausschlussliste ist keine Liste"] };
+  if (!Array.isArray(raw)) return { filters: [], errors: [t["main.exclusion.notList"]] };
   const filters: IgnoreFilter[] = [];
   const errors: string[] = [];
   for (const item of raw) {
     if (typeof item !== "string") {
-      errors.push(`kein Text: ${JSON.stringify(item)}`);
+      errors.push(t["main.exclusion.item"](JSON.stringify(item)));
       continue;
     }
     const text = item.trim();
@@ -36,7 +38,7 @@ export function parseIgnoreFilters(raw: unknown): { filters: IgnoreFilter[]; err
       try {
         filters.push({ kind: "regex", text, re: new RegExp(text.slice(1, -1), "i") });
       } catch {
-        errors.push(`ungültiges Muster ${text}`);
+        errors.push(t["main.exclusion.pattern"](text));
       }
     } else {
       filters.push({ kind: "prefix", text, re: new RegExp("^" + text.replace(REGEX_SPECIAL, "\\$&"), "i") });
@@ -61,7 +63,7 @@ function collapse(folders: Iterable<string>, files: Iterable<string>): { folders
   return { folders: roots, files: [...new Set(files)].filter((p) => !under(p, rootSet)) };
 }
 
-export function excludedTargets(filters: readonly IgnoreFilter[], entries: readonly VaultEntry[]): ExclusionTargets {
+export function excludedTargets(filters: readonly IgnoreFilter[], entries: readonly VaultEntry[], t: Texts = texts("de")): ExclusionTargets {
   const prefixes: string[] = [];
   const folders = new Set<string>();
   const files = new Set<string>();
@@ -84,7 +86,7 @@ export function excludedTargets(filters: readonly IgnoreFilter[], entries: reado
     const own = collapse(ownFolders, ownFiles);
     const count = own.folders.length + own.files.length;
     if (count > MAX_RULES_PER_FILTER) {
-      skipped.push(`${f.text} (${count} Einzelpfade)`);
+      skipped.push(t["main.exclusion.paths"](f.text, count));
       continue;
     }
     active++;
@@ -102,7 +104,6 @@ export function escapeGlob(s: string): string {
 }
 
 /** Meldung für einen Vault auf einem Netzwerkpfad: Claude normalisiert nur Laufwerkspfade (C:\Users -> /c/Users), für \\server\… gibt es keine Regel. */
-export const WIN_UNC_NOTICE = "Ausschluss unter Windows nur für Vaults auf einem Laufwerk (C:\\…), nicht auf einem Netzwerkpfad.";
 
 /**
  * Vault-Pfad in der Form, die Claude unter Windows beim Abgleich sieht (code.claude.com permissions: C:\Users\alice -> /c/Users/alice):
@@ -140,18 +141,18 @@ export function exclusionSettings(rules: readonly string[], sandbox: boolean): R
   return out;
 }
 
-export function exclusionNotice(s: { active: number; skipped: readonly string[]; errors: readonly string[]; sandbox: boolean; failure?: string | null }): string | null {
-  if (s.failure) return `Ausschluss NICHT aktiv: app.json nicht lesbar (${s.failure}).`;
+export function exclusionNotice(s: { active: number; skipped: readonly string[]; errors: readonly string[]; sandbox: boolean; failure?: string | null }, t: Texts = texts("de")): string | null {
+  if (s.failure) return t["main.exclusion.readFail"](s.failure);
   if (s.active === 0 && s.skipped.length === 0 && s.errors.length === 0) return null;
   const parts: string[] = [];
   if (s.active > 0) {
-    const n = s.active === 1 ? "1 Eintrag" : `${s.active} Einträge`;
-    parts.push(`Ausschluss aktiv: ${n} gesperrt, ${s.sandbox ? "auch Shell-Befehle (Sandbox an)." : "Shell-Befehle wie grep -r nicht (Sandbox aus)."}`);
+    const n = s.active === 1 ? t["main.exclusion.one"] : t["main.exclusion.count"](s.active);
+    parts.push(t["main.exclusion.active"](n, s.sandbox ? t["main.exclusion.sandboxOn"] : t["main.exclusion.sandboxOff"]));
   } else {
-    parts.push("Ausschluss: nichts gesperrt.");
+    parts.push(t["main.exclusion.none"]);
   }
-  if (s.skipped.length > 0) parts.push(`Nicht gesperrt: ${s.skipped.join(", ")}.`);
-  if (s.errors.length > 0) parts.push(`Fehler in der Ausschlussliste: ${s.errors.join("; ")}.`);
+  if (s.skipped.length > 0) parts.push(t["main.exclusion.skipped"](s.skipped.join(", ")));
+  if (s.errors.length > 0) parts.push(t["main.exclusion.errors"](s.errors.join("; ")));
   return parts.join(" ");
 }
 
@@ -159,22 +160,22 @@ export function isExcluded(filters: readonly IgnoreFilter[], path: string): bool
   return filters.some((f) => f.re.test(path));
 }
 
-export function planExclusion(i: ExclusionInput): ExclusionPlan {
+export function planExclusion(i: ExclusionInput, t: Texts = texts("de")): ExclusionPlan {
   if (!i.enabled) return { settings: {}, notice: null, filters: [] };
-  if (i.failure) return { settings: {}, notice: exclusionNotice({ active: 0, skipped: [], errors: [], sandbox: false, failure: i.failure }), filters: [] };
+  if (i.failure) return { settings: {}, notice: exclusionNotice({ active: 0, skipped: [], errors: [], sandbox: false, failure: i.failure }, t), filters: [] };
   const platform = i.platform ?? "darwin";
-  const { filters, errors } = parseIgnoreFilters(i.raw);
+  const { filters, errors } = parseIgnoreFilters(i.raw, t);
   // Vault auf einem Netzwerkpfad: keine Regel möglich. Ohne Einträge in der Liste gibt es nichts zu sperren und nichts zu melden.
   if (platform === "win32" && windowsRuleRoot(i.vaultAbs) === null && (filters.length > 0 || errors.length > 0)) {
-    return { settings: {}, notice: WIN_UNC_NOTICE, filters };
+    return { settings: {}, notice: t["main.exclusion.unc"], filters };
   }
-  const targets = excludedTargets(filters, i.entries);
+  const targets = excludedTargets(filters, i.entries, t);
   const rules = exclusionRules(i.vaultAbs, targets, platform);
   // Unter Windows gibt es keine Sandbox (Claude Code beendet sich beim Start mit failIfUnavailable); der Block bleibt weg.
   const sandbox = platform !== "win32" && i.sandbox && rules.length > 0;
   return {
     settings: exclusionSettings(rules, sandbox),
-    notice: exclusionNotice({ active: targets.active, skipped: targets.skipped, errors, sandbox }),
+    notice: exclusionNotice({ active: targets.active, skipped: targets.skipped, errors, sandbox }, t),
     filters,
   };
 }

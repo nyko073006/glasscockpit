@@ -3,7 +3,7 @@ import { REMINDERS_TIMEOUT_MS } from "../core/constants";
 import { Observable } from "../core/observable";
 import type { Platform } from "../core/platform-path";
 import { pullDue } from "../core/pull-state";
-import { REMINDERS_LIST_SCRIPT, REMINDERS_SET_SCRIPT, type Reminder, parseReminders, reminderErrorText } from "../core/reminders";
+import { REMINDERS_LIST_SCRIPT, REMINDERS_SET_SCRIPT, REMINDERS_UNKNOWN_ERROR, type Reminder, parseReminders } from "../core/reminders";
 import type { CockpitSettings } from "../core/settings";
 
 /**
@@ -160,7 +160,7 @@ export class RemindersController {
         try {
           out = await this.run(REMINDERS_LIST_SCRIPT, []);
         } catch (e) {
-          fehler = e ?? new Error("unbekannter Fehler");
+          fehler = e ?? new Error(REMINDERS_UNKNOWN_ERROR);
         }
         // Während des Laufs ausgeschaltet oder abgebaut: Ergebnis verwerfen, `off` bleibt.
         if (!this.active()) return;
@@ -170,7 +170,7 @@ export class RemindersController {
           this.items = parseReminders(out);
           this.publish({ kind: "ok", items: this.items });
         } else {
-          this.publish({ kind: "error", message: reminderErrorText(messageOf(fehler)), items: this.items });
+          this.publish({ kind: "error", message: messageOf(fehler), items: this.items });
         }
         return;
       }
@@ -201,7 +201,7 @@ export class RemindersController {
     this.busy.delete(id);
     if (!this.active()) return false;
     if (!ok) {
-      this.publish({ kind: "error", message: reminderErrorText(messageOf(fehler)), items: this.items });
+      this.publish({ kind: "error", message: messageOf(fehler), items: this.items });
       return false;
     }
     // Ein laufender Leselauf zeigt den Stand von vor dem Setzen.

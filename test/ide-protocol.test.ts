@@ -1,3 +1,4 @@
+import { texts } from "../src/core/i18n";
 import { describe, expect, it, vi } from "vitest";
 import {
   IDE_NAME,
@@ -40,6 +41,15 @@ function handlers(over: Partial<IdeHandlers> = {}): IdeHandlers {
   };
 }
 const ctx = (h: IdeHandlers = handlers(), base: string | null = BASE) => ({ handlers: h, vaultBase: () => base });
+
+it("behält den Wortlaut der Drahtantwort in beiden Anzeigesprachen bei", async () => {
+  const request = { id: 1, method: "tools/call", params: { name: "openFile", arguments: { filePath: "/outside/note.md" } } };
+  for (const language of ["en", "de"] as const) {
+    const options = { ...ctx(), texts: texts(language) };
+    const response = await dispatchRequest(request, options);
+    expect(response?.result).toEqual({ isError: true, content: [{ type: "text", text: "Pfad liegt außerhalb des Vaults" }] });
+  }
+});
 
 describe("parseMessage", () => {
   it("Anfrage mit id", () => {

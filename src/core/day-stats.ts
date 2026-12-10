@@ -1,3 +1,5 @@
+import type { Language } from "./i18n";
+
 /**
  * Tageszahlen der Git-Repos (Abend 19): LOC und Commits seit lokaler Mitternacht, rein. Gelesen wird in day-scan und
  * host/repo-status; hier nur Parser, Summen und Anzeigeformat. Die Uhrzeit kommt immer von außen.
@@ -84,9 +86,10 @@ export function dayTotals(repos: RepoDay[]): DayTotals {
 }
 
 /** „1,2k“ ab 1000 (eine Nachkommastelle, deutsches Komma), darunter die ganze Zahl; negativ mit Minus. */
-export function formatCount(n: number): string {
+export function formatCount(n: number, lang: Language = "de"): string {
   const abs = Math.abs(n);
-  const text = abs >= 1000 ? `${(abs / 1000).toFixed(1).replace(".", ",")}k` : String(abs);
+  const rounded = (abs / 1000).toFixed(1);
+  const text = abs >= 1000 ? `${lang === "de" ? rounded.replace(".", ",") : rounded}k` : String(abs);
   return n < 0 ? `-${text}` : text;
 }
 

@@ -1,8 +1,13 @@
 // Die einzige Stelle im Plugin, die process.platform und getBasePath() liest (Abend 42, M4). Der Kern bekommt die
 // Plattform und den Vault-Pfad als Parameter; test/platform-source.test.ts hält das fest.
 import { realpathSync } from "node:fs";
-import { type App, FileSystemAdapter } from "obsidian";
+import { getLanguage, type App, FileSystemAdapter } from "obsidian";
 import { asPlatform, type Platform } from "../core/platform-path";
+
+/** Sprache der Obsidian-Oberfläche, frisch aus der Host-API gelesen. */
+export function obsidianLanguage(): string {
+  return getLanguage();
+}
 
 /** Plattform dieses Rechners; alles außer win32 und darwin zählt als darwin (wie bisher). */
 export function hostPlatform(): Platform {

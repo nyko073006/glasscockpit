@@ -1,3 +1,5 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 // Diff-Ansicht (Abend 17): Was die Ansicht zeigt, rein gerechnet: Zusammenfassung, Hinweise, Hunks (begrenzt), Pfade.
 import { type Hunk, diffLines, hunks } from "./line-diff";
 import { type Platform, lastSegment, relativeInside } from "./platform-path";
@@ -15,21 +17,21 @@ export interface DiffViewModel {
   binary: boolean;
 }
 
-const lines = (n: number): string => (n === 1 ? "1 Zeile" : `${n} Zeilen`);
+const lines = (n: number, t: Texts): string => n === 1 ? t["dialog.line"] : t["dialog.lines"](n);
 
-export function buildDiffView(oldText: string | null, newText: string, context = 3): DiffViewModel {
+export function buildDiffView(oldText: string | null, newText: string, context = 3, t: Texts = texts("de")): DiffViewModel {
   if (newText.includes("\0") || (oldText?.includes("\0") ?? false)) {
-    return { summary: "Binärdatei", notes: ["Binärdatei, nur Annehmen oder Ablehnen"], hunks: [], hiddenRows: 0, binary: true };
+    return { summary: t["dialog.binary"], notes: [t["dialog.binaryActions"]], hunks: [], hiddenRows: 0, binary: true };
   }
   const result = diffLines(oldText, newText);
   const all = hunks(result.lines, context);
   const notes: string[] = [];
   let summary: string;
-  if (result.isNew) summary = result.added === 0 ? "Neue Datei, leer" : `Neue Datei, +${lines(result.added)}`;
-  else if (result.added === 0 && result.removed === 0) summary = "Keine Änderung";
+  if (result.isNew) summary = result.added === 0 ? t["dialog.newEmpty"] : t["dialog.newFile"](lines(result.added, t));
+  else if (result.added === 0 && result.removed === 0) summary = t["dialog.unchanged"];
   else summary = `+${result.added} −${result.removed}`;
-  if (result.eolChanged) notes.push("Zeilenenden ändern sich (CRLF und LF)");
-  if (result.coarse) notes.push("Sehr große oder stark veränderte Datei: Der Bereich der Änderung ist als ganz ersetzt gezeigt");
+  if (result.eolChanged) notes.push(t["dialog.eolChanged"]);
+  if (result.coarse) notes.push(t["dialog.coarse"]);
 
   // Begrenzen: ganze Hunks, der letzte wird mittendrin abgeschnitten.
   const shown: Hunk[] = [];
@@ -47,7 +49,7 @@ export function buildDiffView(oldText: string | null, newText: string, context =
     }
   }
   const hiddenRows = total - shown.reduce((s, h) => s + h.lines.length, 0);
-  if (hiddenRows > 0) notes.push(`… weitere Änderungen nicht gezeigt (${lines(hiddenRows)}); Annehmen übernimmt trotzdem alles`);
+  if (hiddenRows > 0) notes.push(t["dialog.more"](lines(hiddenRows, t)));
   return { summary, notes, hunks: shown, hiddenRows, binary: false };
 }
 

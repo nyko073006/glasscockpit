@@ -1,7 +1,8 @@
+import { texts } from "../src/core/i18n";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../src/core/settings";
 import { TODAY_DONE_MAX } from "../src/core/constants";
-import { addSession, backupSuffix, claudeIdOf, setClaudeId, parseData, parseDataText, planAfterLoad, pruneUnused, reopenNotice, renameSession, uniqueName, limitReached, type SessionRecord } from "../src/core/session-model";
+import { isClaudeLike, hasSignals, canResume, appearsInRadar, addSession, backupSuffix, claudeIdOf, setClaudeId, parseData, parseDataText, planAfterLoad, pruneUnused, reopenNotice, renameSession, uniqueName, limitReached, type SessionRecord } from "../src/core/session-model";
 
 const rec = (id: string, name = "claude"): SessionRecord =>
   ({ id, name, kind: "claude", cwd: "/v", createdAt: "2026-10-04T18:00:00.000Z" });
@@ -15,16 +16,16 @@ describe("parseData", () => {
     for (const raw of ["{kaputt", 42, [], true]) {
       const r = parseData(raw);
       expect(r.data.sessions).toEqual([]);
-      expect(r.reason).toMatch(/kein Objekt/);
+      expect(r.reason?.(texts("de"))).toMatch(/kein Objekt/);
     }
   });
   it("falsche Version ergibt Defaults mit Grund", () => {
     const r = parseData({ schemaVersion: 2, sessions: [rec("a")] });
     expect(r.data.sessions).toEqual([]);
-    expect(r.reason).toMatch(/schemaVersion 2/);
+    expect(r.reason?.(texts("de"))).toMatch(/schemaVersion 2/);
   });
   it("sessions keine Liste", () => {
-    expect(parseData({ schemaVersion: 1, sessions: {} }).reason).toMatch(/keine Liste/);
+    expect(parseData({ schemaVersion: 1, sessions: {} }).reason?.(texts("de"))).toMatch(/keine Liste/);
   });
   it("gültig bleibt gleich", () => {
     const data = { schemaVersion: 1, sessions: [rec("a"), { ...rec("b", "Briefing"), kind: "agent", agentName: "stefan" }], settings: DEFAULT_SETTINGS, recentSkills: ["lint", "council"], openAtUnload: [], dashboardAtUnload: null, briefingDone: null, remindersDone: null, tasksDone: null };
@@ -33,7 +34,7 @@ describe("parseData", () => {
   it("ungültige und doppelte Einträge fliegen, gültige bleiben", () => {
     const r = parseData({ schemaVersion: 1, sessions: [rec("a"), { id: "", name: "x" }, rec("a", "dup"), { ...rec("c"), kind: "vim" }, { ...rec("d"), agentName: 5 }] });
     expect(r.data.sessions.map((s) => s.id)).toEqual(["a"]);
-    expect(r.reason).toBe("4 ungültige Einträge verworfen");
+    expect(r.reason?.(texts("de"))).toBe("4 ungültige Einträge verworfen");
   });
 });
 
@@ -132,13 +133,13 @@ describe("parseDataText", () => {
     for (const text of ["{kaputt", "", "   "]) {
       const r = parseDataText(text);
       expect(r.data).toEqual(parseData(undefined).data);
-      expect(r.reason).toMatch(/^data\.json nicht lesbar: /);
+      expect(r.reason?.(texts("de"))).toMatch(/^data\.json nicht lesbar: /);
     }
   });
   it("gültiges JSON geht durch parseData", () => {
     const data = { schemaVersion: 1, sessions: [rec("a")], settings: DEFAULT_SETTINGS, recentSkills: ["x"], openAtUnload: [], dashboardAtUnload: null, briefingDone: null, remindersDone: null, tasksDone: null };
     expect(parseDataText(JSON.stringify(data))).toEqual({ data, reason: null });
-    expect(parseDataText("42").reason).toBe("data.json ist kein Objekt");
+    expect(parseDataText("42").reason?.(texts("de"))).toBe("data.json ist kein Objekt");
   });
 });
 
@@ -181,16 +182,16 @@ describe("addSession und limitReached", () => {
 describe("parseData und Einstellungen", () => {
   it("ungültige Felder gehen mit Namen in den Grund", () => {
     const r = parseData({ schemaVersion: 1, sessions: [], settings: { maxSessions: "0", alertSound: "ja" } });
-    expect(r.data.settings).toEqual(DEFAULT_SETTINGS);
-    expect(r.reason).toBe("Einstellungen auf Vorgabe zurückgesetzt: maxSessions, alertSound");
+    expect(r.data.settings).toEqual({ ...DEFAULT_SETTINGS, language: "de" });
+    expect(r.reason?.(texts("de"))).toBe("Einstellungen auf Vorgabe zurückgesetzt: maxSessions, alertSound");
   });
   it("hängt an den Grund mit Semikolon an", () => {
     const r = parseData({ schemaVersion: 1, sessions: [{ id: "" }], settings: { maxSessions: "0" } });
-    expect(r.reason).toBe("1 ungültige Einträge verworfen; Einstellungen auf Vorgabe zurückgesetzt: maxSessions");
+    expect(r.reason?.(texts("de"))).toBe("1 ungültige Einträge verworfen; Einstellungen auf Vorgabe zurückgesetzt: maxSessions");
   });
   it("gültige Einstellungen bleiben", () => {
     const r = parseData({ schemaVersion: 1, sessions: [], settings: { maxSessions: 3 } });
-    expect(r.data.settings).toEqual({ ...DEFAULT_SETTINGS, maxSessions: 3 });
+    expect(r.data.settings).toEqual({ ...DEFAULT_SETTINGS, language: "de", maxSessions: 3 });
     expect(r.reason).toBeNull();
   });
   it("falsche Version ergibt Vorgaben", () => {
@@ -406,4 +407,58 @@ describe("Aufgaben-Stand der Karte „Heute“ (Nachtrag 44e): parseTasksDone", 
     expect(r.data.tasksDone?.keys).toHaveLength(TODAY_DONE_MAX);
     expect(r.data.tasksDone?.keys[0]).toBe("k0");
   });
+});
+
+it("setzt den Ladegrund erst mit der Sprache der gelesenen Daten zusammen", () => {
+  const { data, reason } = parseData({ schemaVersion: 1, sessions: [42], settings: { language: "en", maxSessions: "0" } });
+  expect(data.settings.language).toBe("en");
+  expect(reason?.(texts("en"))).toBe("Invalid entries discarded: 1; Settings reset to defaults: maxSessions");
+  expect(reason?.(texts("de"))).toBe("1 ungültige Einträge verworfen; Einstellungen auf Vorgabe zurückgesetzt: maxSessions");
+});
+
+describe("Programmarten aus data.json", () => {
+  it("behält eigene Befehle und Codex neben Bestandseinträgen bei", () => {
+    const sessions = [
+      rec("a"),
+      { ...rec("b"), kind: "command", commandName: "Demo", commandLine: 'demo "a b"' },
+      { ...rec("c"), kind: "codex" },
+    ];
+    const result = parseData({ schemaVersion: 1, sessions });
+    expect(result.reason).toBeNull();
+    expect(result.data.sessions).toEqual(sessions);
+  });
+
+  it("verwirft Befehle ohne ausführbare Befehlszeile", () => {
+    const result = parseData({ schemaVersion: 1, sessions: [
+      { ...rec("b"), kind: "command", commandName: "Demo", commandLine: '"" --flag' },
+    ] });
+    expect(result.data.sessions).toEqual([]);
+  });
+});
+
+describe("Fähigkeiten der Sitzungsarten", () => {
+  it.each([
+    ["claude", true, true, true, true],
+    ["agent", true, true, true, true],
+    ["shell", false, false, false, false],
+    ["command", false, false, false, true],
+    ["codex", false, true, true, true],
+  ] as const)("%s schaltet Fähigkeiten einzeln frei", (kind, claude, signals, resume, radar) => {
+    expect([isClaudeLike(kind), hasSignals(kind), canResume(kind), appearsInRadar(kind)]).toEqual([claude, signals, resume, radar]);
+  });
+});
+
+it("speichert Codex-IDs getrennt und verwirft ungültige oder fremde IDs", () => {
+  const codexSessionId = "00335600-1111-2222-3333-0123456789ab";
+  const sessions = [
+    { ...rec("a"), kind: "codex", codexSessionId, claudeSessionId: codexSessionId },
+    { ...rec("b"), kind: "codex", codexSessionId: "ungültig" },
+    { ...rec("c"), codexSessionId },
+  ];
+  const parsed = parseData({ schemaVersion: 1, sessions });
+  expect(parsed.data.sessions).toEqual([
+    { ...rec("a"), kind: "codex", codexSessionId },
+    { ...rec("b"), kind: "codex" },
+    rec("c"),
+  ]);
 });

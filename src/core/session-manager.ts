@@ -1,3 +1,4 @@
+import type { SessionKind } from "./session-model";
 import { KILL_ESCALATION_MS } from "./constants";
 import { type KillHandle, type KillSignal, escalateKill } from "./kill-escalation";
 import { RingBuffer } from "./ring-buffer";
@@ -35,7 +36,7 @@ export interface ManagerOptions {
 
 /** Was die Views über eine Sitzung wissen müssen: Art (für „Session-ID kopieren“) und Tab-Titel. */
 export interface SessionMeta {
-  kind: "shell" | "claude";
+  kind: SessionKind;
   title: string;
   /** Weich scrollen (Nachtrag 43f): die Sitzung startete mit eigener Rad-Behandlung; fehlt der Schlüssel, ist sie aus. */
   smoothScroll?: boolean;

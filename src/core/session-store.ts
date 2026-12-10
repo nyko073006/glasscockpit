@@ -1,7 +1,9 @@
+import { contentSettings, resolveLanguage, texts, type Language, type Reason } from "./i18n";
+import type { Texts } from "./texts/en";
 import { asError } from "./as-error";
 import { SAVE_DEBOUNCE_MS, TODAY_DONE_MAX } from "./constants";
 import {
-  addSession, pruneUnused, removeSession, renameSession, setClaudeId,
+  addSession, pruneUnused, removeSession, renameSession, setClaudeId, isUuid,
   type BriefingDone, type Change, type CockpitData, type DashboardMemo, type ReminderDone, type RemindersDone, type SessionRecord, type TasksDone,
 } from "./session-model";
 import { pushRecent } from "./recents";
@@ -33,6 +35,7 @@ export class SessionStore {
   private dirty = false;
   private inflight: Promise<void> = Promise.resolve();
 
+  private readonly hostLanguage: () => string;
   private readonly save: (data: CockpitData) => Promise<void>;
   private readonly timers: TimerApi;
   private readonly delayMs: number;
@@ -44,7 +47,9 @@ export class SessionStore {
     timers: TimerApi,
     delayMs: number = SAVE_DEBOUNCE_MS,
     onSaveError?: (fehler: unknown) => void,
+    hostLanguage: () => string = () => "de",
   ) {
+    this.hostLanguage = hostLanguage;
     this.save = save;
     this.timers = timers;
     this.delayMs = delayMs;
@@ -143,13 +148,24 @@ export class SessionStore {
   all(): readonly SessionRecord[] { return this.sessions; }
   get(id: string): SessionRecord | null { return this.sessions.find((s) => s.id === id) ?? null; }
   names(): string[] { return this.sessions.map((s) => s.name); }
-  settings(): CockpitSettings { return { ...this.current }; }
+  language(): Language { return resolveLanguage(this.current.language, this.hostLanguage()); }
+  settings(): CockpitSettings { return contentSettings(this.current, this.language()); }
 
-  add(record: SessionRecord): Change { return this.apply(addSession(this.sessions, record), record.id); }
-  rename(id: string, name: string): Change { return this.apply(renameSession(this.sessions, id, name), id); }
+  add(record: SessionRecord, t: Texts = texts("de")): Change { return this.apply(addSession(this.sessions, record, t), record.id); }
+  rename(id: string, name: string, t: Texts = texts("de")): Change { return this.apply(renameSession(this.sessions, id, name, t), id); }
 
   /** Neue Claude-Unterhaltung für diesen Eintrag (Fortsetzen aus oder „frisch starten“); die Cockpit-id bleibt. */
-  setClaudeSessionId(id: string, claudeId: string): Change { return this.apply(setClaudeId(this.sessions, id, claudeId), id); }
+  setClaudeSessionId(id: string, claudeId: string, t: Texts = texts("de")): Change { return this.apply(setClaudeId(this.sessions, id, claudeId, t), id); }
+
+  setCodexSessionId(id: string, codexId: string | null): boolean {
+    const record = this.get(id);
+    if (record?.kind !== "codex" || (codexId !== null && !isUuid(codexId))) return false;
+    const { codexSessionId, ...rest } = record;
+    if ((codexSessionId ?? null) === codexId) return true;
+    const updated = codexId === null ? rest : { ...rest, codexSessionId: codexId };
+    this.apply({ ok: true, sessions: this.sessions.map(s => s.id === id ? updated : s) }, id);
+    return true;
+  }
 
   remove(id: string): void {
     if (this.get(id) === null) return;
@@ -163,7 +179,7 @@ export class SessionStore {
     return removed;
   }
 
-  updateSetting<K extends keyof CockpitSettings>(key: K, value: CockpitSettings[K]): { ok: true } | { ok: false; reason: string } {
+  updateSetting<K extends keyof CockpitSettings>(key: K, value: CockpitSettings[K]): { ok: true } | { ok: false; reason: Reason } {
     return this.updateSettings({ [key]: value });
   }
 
@@ -174,7 +190,7 @@ export class SessionStore {
    * Geprüft wird in der Reihenfolge der Schlüssel von DEFAULT_SETTINGS, nicht in der des Patches: Sind mehrere Felder
    * ungültig, gewinnt in jeder Schreibweise dieselbe Begründung.
    */
-  updateSettings(patch: Partial<CockpitSettings>): { ok: true } | { ok: false; reason: string } {
+  updateSettings(patch: Partial<CockpitSettings>): { ok: true } | { ok: false; reason: Reason } {
     const entries = (Object.entries(patch) as Array<[keyof CockpitSettings, CockpitSettings[keyof CockpitSettings]]>)
       .sort(([a], [b]) => settingRank(a) - settingRank(b));
     if (entries.length === 0) return { ok: true };

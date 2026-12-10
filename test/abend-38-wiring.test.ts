@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
 
@@ -57,7 +58,7 @@ describe("Abend 38: Pfade mit Leerzeichen verkabelt", () => {
   });
 
   it("Einstellungsseite: Schalter im Abschnitt Terminal, zwischen fileLinksClaudeDirs und clearLink, Wirkung sofort", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const field = '"fileLinksSpaces", "Pfade mit Leerzeichen erkennen"';
     const at = tab.indexOf(field);
     expect(at).toBeGreaterThan(tab.indexOf('"fileLinksClaudeDirs", "Relative Pfade auch in Claudes Ordnern suchen"'));

@@ -316,6 +316,9 @@ body.theme-light.cockpit-tab-shadow .workspace-split.mod-root .workspace-tab-hea
   margin-top: 6px;
 }
 
+.cockpit-card[hidden],
+.cockpit-stage .cockpit-field[hidden],
+.cockpit-dashboard-head > .cockpit-unset-open[hidden],
 .cockpit-today-missing[hidden],
 .cockpit-tasks-head > [hidden] {
   /* Obsidians button-Regel setzt display und schlüge sonst das hidden-Attribut. */

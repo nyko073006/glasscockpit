@@ -44,7 +44,7 @@ describe("Nachtrag 43f: Weich scrollen verkabelt", () => {
   });
 
   const launcher = code(read("src/host/launcher.ts"));
-  const shellZweig = launcher.slice(launcher.indexOf('record.kind === "shell"'), launcher.indexOf("isDirectory(record.cwd)"));
+  const shellZweig = launcher.slice(launcher.indexOf("private async planShell("), launcher.indexOf("async programAvailable("));
 
   it("der Launcher ruft smoothScrollStart genau einmal und reicht das Ergebnis an alle drei Stellen", () => {
     expect(launcher.split("smoothScrollStart(").length - 1).toBe(1);

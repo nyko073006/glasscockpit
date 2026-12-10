@@ -1,7 +1,8 @@
+import { en } from "../src/core/texts/en";
 import { describe, expect, it } from "vitest";
 import {
   describeFailure, dueSearches, emptyResearchCache, isFirstRun, isStale, markSeen, mergeSection, newIds,
-  parseResearchCache, parseSearchResponse, parseSearches, pruneSections, safeRepoUrl, searchKey, searchUrl,
+  parseResearchCache, researchErrorText, parseSearchResponse, parseSearches, pruneSections, safeRepoUrl, searchKey, searchUrl,
   serializeResearchCache, type RepoItem, type ResearchCache, type ResearchSearch,
 } from "../src/core/research";
 
@@ -296,4 +297,23 @@ describe("safeRepoUrl", () => {
   it("Nicht-String: null", () => {
     for (const v of [undefined, null, 5, {}, ["https://github.com/a/b"]]) expect(safeRepoUrl(v)).toBeNull();
   });
+});
+
+it("liefert englische Prüfgründe mit unveränderten Suchdaten", () => {
+  expect(parseSearches(" | stars | 8", en).errors[0].reason).toBe("Query is empty");
+});
+
+it("zeigt gespeicherte Fehler aus 0.4.2 in beiden Sprachen und belässt externe Details", () => {
+  const cases = [
+    ["Zeitüberschreitung nach 15 s", "Timed out after 15 s"],
+    ["GitHub-Limit erreicht, wieder ab 17:20", "GitHub rate limit reached, retry at 05:20 PM"],
+    ["Kein Netz: Netzfehler", "Network error: Netzfehler"],
+    ["Suche ungültig", "Invalid search"],
+    ["Antwort nicht lesbar", "Could not read response"],
+    ["HTTP 500: Unbekannt", "HTTP 500: Unbekannt"],
+  ];
+  for (const [original, english] of cases) {
+    expect(researchErrorText(original, "de")).toBe(original);
+    expect(researchErrorText(original, "en")).toBe(english);
+  }
 });

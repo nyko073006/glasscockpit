@@ -1,6 +1,8 @@
+import { texts, type Reason } from "../core/i18n";
+import type { Texts } from "../core/texts/en";
 import { accessSync, constants, statSync } from "fs";
 import { homedir } from "os";
-import { buildArgs, buildEnv, findBinary, notFoundMessage, tabTitle } from "../core/claude-launch";
+import { buildArgs, buildEnv, buildTerminalEnv, findBinary, notFoundMessage, tabTitle } from "../core/claude-launch";
 import { type StartKind, planClaudeStart } from "../core/claude-start";
 import { CLAUDE_BINARY, IDE_ENV_WAIT_MS, LOGIN_SHELL_TIMEOUT_MS, SHELL_FALLBACK } from "../core/constants";
 import type { LaunchInfo } from "../core/diagnose";
@@ -9,12 +11,15 @@ import { fixedPaths, mergePath, windowsFixedPaths } from "../core/login-path";
 import { type Platform, pathKey, splitPathList, system32Path } from "../core/platform-path";
 import { smoothScrollStart } from "../core/smooth-wheel";
 import { hookSettings, windowsSettings } from "../core/attention";
-import { CMD_LINE_LIMIT, cmdShimCommandLine } from "../core/cmd-shim";
+import { CMD_LINE_LIMIT, cmdBatchCommandLine, cmdShimCommandLine } from "../core/cmd-shim";
 import type { SessionMeta } from "../core/session-manager";
-import { type SessionRecord, claudeIdOf } from "../core/session-model";
+import { type SessionRecord, claudeIdOf, canResume, isUuid, sessionTabTitle } from "../core/session-model";
 import { type ShellSpawn, buildShellSpawn } from "../core/shell";
 import { readLoginShell } from "./login-shell";
+import { splitCommandLine } from "../core/programs";
 import type { SettingsFiles } from "./settings-files";
+import { codexHookArgs, CODEX_SIGNAL_PATH, CODEX_SIGNAL_CWD } from "../core/codex-signal";
+import { CodexSignalFile } from "./codex-signal-file";
 import { transcriptExists } from "./transcript-reader";
 
 /**
@@ -22,7 +27,7 @@ import { transcriptExists } from "./transcript-reader";
  * bekommen muss (der Aufrufer speichert sie). release: gibt den Limit-Platz frei, sobald gespawnt ist oder der Start scheitert.
  */
 export type SpawnPlan =
-  | { ok: true; spawn: ShellSpawn; meta: SessionMeta; notice: string | null; adoptClaudeId: string | null; release: () => void }
+  | { ok: true; spawn: ShellSpawn; meta: SessionMeta; notice: string | null; adoptClaudeId: string | null; codexSignals?: CodexSignalFile; clearCodexId?: boolean; release: () => void }
   | { ok: false; message: string };
 
 /** Wie die Sitzung gestartet wird (Abend 11): Startart, erzwungen frisch, Einstellung „Unterhaltung fortsetzen“. */
@@ -36,6 +41,7 @@ export interface StartContext {
   effort: EffortStep;
   /** Rechteabfragen überspringen (Einstellung skipPermissions, Abend 20): zum Startzeitpunkt gelesen. */
   skipPermissions: boolean;
+  codexSkipPermissions?: boolean;
   /** Einstellung windowsShell (Abend 41, nur Shell-Tabs unter Windows); fehlt sie, gilt leer (automatisch). */
   windowsShell?: string;
   /** Startnachricht nur für diesen Start (Abend 19h). */
@@ -51,23 +57,23 @@ export type IdeEnvSource = () => Record<string, string> | null | Promise<Record<
 
 /** Plattform und Env, aus denen der Launcher PATH und Startumgebung bildet (Abend 41); Vorgabe darwin und process.env. */
 export interface LauncherOptions {
+  texts?: () => Texts;
   platform: Platform;
   env: () => Record<string, string | undefined>;
   /** Settings-Datei je Sitzung (nur Windows, Abend 41); fehlt sie, startet Claude dort nicht. */
   settingsFiles?: SettingsFiles;
+  codexSignalDir?: string;
   /** %SystemRoot% für cmd.exe; fehlt er, gilt C:\Windows. Der Host liest ihn aus process.env, src/core nie. */
   systemRoot?: string;
   /** Ob ein Programm ausführbar vorhanden ist; Vorgabe: Dateisystem (Tests reichen einen Fake herein). */
   exists?: (path: string) => boolean;
 }
 
-const NO_VAULT_DIR = "Unter Windows braucht Glasscockpit einen Vault-Ordner auf der Festplatte.";
-
 interface LaunchEnv {
   dirs: string[];
   lang: string | null;
   origin: LaunchInfo["origin"];
-  reason: string | null;
+  reason: Reason | null;
 }
 
 function isExecutable(path: string): boolean {
@@ -93,6 +99,7 @@ function isDirectory(path: string): boolean {
  * entscheidet planClaudeStart.
  */
 export class Launcher {
+  private readonly currentTexts: () => Texts;
   private readonly onFallback: (reason: string) => void;
   private readonly ideEnv: IdeEnvSource;
   private readonly ideWaitMs: number;
@@ -106,6 +113,7 @@ export class Launcher {
     ideWaitMs: number = IDE_ENV_WAIT_MS,
     options: LauncherOptions,
   ) {
+    this.currentTexts = options.texts ?? (() => texts("de"));
     this.onFallback = onFallback;
     this.ideEnv = ideEnv;
     this.ideWaitMs = ideWaitMs;
@@ -118,34 +126,102 @@ export class Launcher {
   }
 
   async plan(record: SessionRecord, start: StartContext): Promise<SpawnPlan> {
-    if (record.kind === "shell") {
-      const { platform } = this.options;
-      const dirs = platform === "win32" ? (await this.environment()).dirs : [];
-      const spawn = buildShellSpawn(this.options.env(), homedir(), platform, {
-        shell: start.windowsShell ?? "", dirs, systemRoot: this.options.systemRoot, exists: this.options.exists ?? isExecutable,
-      });
-      if ("error" in spawn) return { ok: false, message: spawn.error };
-      return {
-        ok: true, spawn, meta: { kind: "shell", title: tabTitle(record.name, record.id) },
-        notice: null, adoptClaudeId: null, release: () => undefined,
-      };
+    switch (record.kind) {
+      case "shell": return this.planShell(record, start);
+      case "codex":
+      case "command": return this.planProgram(record, start);
+      case "claude":
+      case "agent": return this.planClaude(record, start);
     }
-    if (!isDirectory(record.cwd)) return { ok: false, message: `Ordner fehlt: ${record.cwd}` };
+  }
+
+  private async planShell(record: SessionRecord, start: StartContext): Promise<SpawnPlan> {
+    const { platform } = this.options;
+    const dirs = platform === "win32" ? (await this.environment()).dirs : [];
+    const spawn = buildShellSpawn(this.options.env(), homedir(), platform, {
+      shell: start.windowsShell ?? "", dirs, systemRoot: this.options.systemRoot, exists: this.options.exists ?? isExecutable,
+    }, this.currentTexts());
+    if ("error" in spawn) return { ok: false, message: spawn.error };
+    return {
+      ok: true, spawn, meta: { kind: "shell", title: tabTitle(record.name, record.id) },
+      notice: null, adoptClaudeId: null, release: () => undefined,
+    };
+  }
+
+  async programAvailable(program: string): Promise<boolean> {
+    return this.binary(program, await this.environment()) !== null;
+  }
+
+  private binary(program: string, env: LaunchEnv): string | null {
+    return findBinary(program, env.dirs, this.options.exists ?? isExecutable, this.options.platform, true);
+  }
+
+  private async planProgram(record: SessionRecord, start: StartContext): Promise<SpawnPlan> {
+    const t = this.currentTexts();
+    if (!isDirectory(record.cwd)) return { ok: false, message: t["main.launcher.noFolder"](record.cwd) };
+    const words = record.kind === "codex" ? ["codex"] : splitCommandLine(record.commandLine ?? "");
+    if (!words) return { ok: false, message: t["settings.program.invalid"] };
+    const [program, ...args] = words;
+    const resumeCodex = record.kind === "codex" && start.startKind !== "new" && start.resumeConversations && !start.fresh;
+    if (record.kind === "codex") {
+      if (resumeCodex) {
+        args.push("resume");
+        if (isUuid(record.codexSessionId)) args.push(record.codexSessionId);
+      }
+      if (start.codexSkipPermissions) args.push("--dangerously-bypass-approvals-and-sandbox");
+    }
+    const env = await this.environment();
+    const { platform, systemRoot } = this.options;
+    const binary = this.binary(program, env);
+    if (!binary) return { ok: false, message: notFoundMessage(program, env.dirs, platform, this.currentTexts()) };
+    let file = binary;
+    let spawnArgs: string | string[] = args;
+    if (platform === "win32" && /\.(cmd|bat)$/i.test(binary)) {
+      file = system32Path(systemRoot, "cmd.exe");
+      const line = cmdBatchCommandLine(binary, args);
+      if (line === null) return { ok: false, message: t["main.launcher.batchArguments"] };
+      spawnArgs = line;
+      const length = `${file} ${spawnArgs}`.length;
+      if (length > CMD_LINE_LIMIT) return { ok: false, message: t["main.launcher.cmdLength"](length, CMD_LINE_LIMIT) };
+    } else if (platform === "win32" && /\.ps1$/i.test(binary)) {
+      file = system32Path(systemRoot, "WindowsPowerShell", "v1.0", "powershell.exe");
+      spawnArgs = ["-NoLogo", "-NoProfile", "-File", binary, ...args];
+    }
+    const terminalEnv = buildTerminalEnv(this.options.env(), env.dirs, env.lang, platform);
+    delete terminalEnv[CODEX_SIGNAL_PATH];
+    delete terminalEnv[CODEX_SIGNAL_CWD];
+    const codexSignals = record.kind === "codex" && platform === "darwin" && this.options.codexSignalDir
+      ? CodexSignalFile.create(this.options.codexSignalDir, record.cwd)
+      : null;
+    return {
+      ok: true,
+      spawn: codexSignals
+        ? { file, args: [...args, ...codexHookArgs()], cwd: record.cwd, env: { ...terminalEnv, ...codexSignals.env } }
+        : { file, args: spawnArgs, cwd: record.cwd, env: terminalEnv },
+      ...(codexSignals ? { codexSignals } : {}),
+      ...(record.kind === "codex" && !resumeCodex && isUuid(record.codexSessionId) ? { clearCodexId: true } : {}),
+      meta: { kind: record.kind, title: sessionTabTitle(record) },
+      notice: null, adoptClaudeId: null, release: () => undefined,
+    };
+  }
+
+  private async planClaude(record: SessionRecord, start: StartContext): Promise<SpawnPlan> {
+    if (!isDirectory(record.cwd)) return { ok: false, message: this.currentTexts()["main.launcher.noFolder"](record.cwd) };
     const env = await this.environment();
     const { platform } = this.options;
     const binary = findBinary(CLAUDE_BINARY, env.dirs, this.options.exists ?? isExecutable, platform);
-    if (!binary) return { ok: false, message: notFoundMessage(CLAUDE_BINARY, env.dirs, platform) };
+    if (!binary) return { ok: false, message: notFoundMessage(CLAUDE_BINARY, env.dirs, platform, this.currentTexts()) };
     const ide = await this.ideEnvWithin();
     // Ein zweites claude mit derselben --session-id bricht ab; die Entscheidung trifft planClaudeStart.
     const current = claudeIdOf(record);
     const decision = planClaudeStart({
       claudeId: current,
       transcriptExists: await transcriptExists(current),
-      resumeConversations: start.resumeConversations,
+      resumeConversations: canResume(record.kind) && start.resumeConversations,
       fresh: start.fresh,
       startKind: start.startKind,
       newId: () => crypto.randomUUID(),
-    });
+    }, this.currentTexts());
     // Einmal berechnen, dann in --settings (beide Zweige) und in die Umgebung mischen.
     const smooth = smoothScrollStart(start.smoothScroll === true);
     // Unter Windows steht die Einstellung in einer Datei je Sitzung (--settings <datei>), auf dem Mac als JSON-Argument.
@@ -155,9 +231,9 @@ export class Launcher {
       try {
         path = this.options.settingsFiles?.write(decision.claudeId, windowsSettings({ ...start.exclusion?.settings, ...smooth.settings }, system32Path(this.options.systemRoot, "WindowsPowerShell", "v1.0", "powershell.exe"))) ?? null;
       } catch (fehler) {
-        return { ok: false, message: `Settings-Datei nicht geschrieben: ${fehler instanceof Error ? fehler.message : String(fehler)}` };
+        return { ok: false, message: this.currentTexts()["main.launcher.settingsFailed"](fehler instanceof Error ? fehler.message : String(fehler)) };
       }
-      if (path === null) return { ok: false, message: NO_VAULT_DIR };
+      if (path === null) return { ok: false, message: this.currentTexts()["main.launcher.noVault"] };
       settings = path;
     } else {
       settings = hookSettings({ ...start.exclusion?.settings, ...smooth.settings });
@@ -181,7 +257,7 @@ export class Launcher {
       const length = `${file} ${spawnArgs}`.length;
       if (length > CMD_LINE_LIMIT) {
         this.options.settingsFiles?.remove(decision.claudeId);
-        return { ok: false, message: `Befehlszeile für claude.cmd zu lang (${length} von ${CMD_LINE_LIMIT} Zeichen). Startnachricht kürzen oder claude.exe installieren.` };
+        return { ok: false, message: this.currentTexts()["main.launcher.cmdLength"](length, CMD_LINE_LIMIT) };
       }
     }
     return {
@@ -225,7 +301,7 @@ export class Launcher {
     return {
       binary: findBinary(CLAUDE_BINARY, env.dirs, this.options.exists ?? isExecutable, this.options.platform),
       origin: env.origin,
-      reason: env.reason,
+      reason: env.reason?.(this.currentTexts()) ?? null,
       dirs: env.dirs,
     };
   }
@@ -247,7 +323,7 @@ export class Launcher {
     const current = (env.PATH ?? "").split(":");
     const login = await readLoginShell(env.SHELL || SHELL_FALLBACK, LOGIN_SHELL_TIMEOUT_MS);
     if (login.ok) return { dirs: mergePath(login.dirs, fixed, current), lang: login.lang, origin: "login-shell", reason: null };
-    this.onFallback(login.reason);
+    this.onFallback(login.reason(this.currentTexts()));
     return { dirs: mergePath([], fixed, current), lang: null, origin: "fest", reason: login.reason };
   }
 }

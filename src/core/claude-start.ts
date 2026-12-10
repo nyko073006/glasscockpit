@@ -1,3 +1,5 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 // Startentscheidung für eine Claude-Sitzung (Abend 11), rein: Transkript-Prüfung und neue UUID kommen von außen.
 // Gemessen: `claude --session-id <id>` mit vorhandenem Transkript bricht ab („already in use“), deshalb gibt es
 // nur diese drei Wege: fortsetzen (--resume), frisch mit derselben ID (kein Transkript) oder frisch mit neuer ID.
@@ -27,17 +29,17 @@ export interface StartPlan {
   notice: string | null;
 }
 
-export function planClaudeStart(i: StartInput): StartPlan {
+export function planClaudeStart(i: StartInput, t: Texts = texts("de")): StartPlan {
   if (i.transcriptExists) {
     if (i.resumeConversations && !i.fresh) return { claudeId: i.claudeId, resume: true, adoptId: null, notice: null };
     const fresh = i.newId();
     return {
       claudeId: fresh, resume: false, adoptId: fresh,
-      notice: `Neue Unterhaltung, die alte bleibt unter ${i.claudeId.slice(0, 8)} erhalten.`,
+      notice: t["main.launcher.fresh"](i.claudeId.slice(0, 8)),
     };
   }
   return {
     claudeId: i.claudeId, resume: false, adoptId: null,
-    notice: i.startKind === "new" ? null : "Keine gespeicherte Unterhaltung gefunden, Claude startet frisch.",
+    notice: i.startKind === "new" ? null : t["main.launcher.notSaved"],
   };
 }

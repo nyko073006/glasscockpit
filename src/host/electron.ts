@@ -1,3 +1,5 @@
+import { type DialogLanguage, dialogTexts } from "./dialog-language";
+
 /**
  * Modul des Obsidian-Renderers über `window.require` wie der Loader von node-pty (`native-loader.ts`): Das Bundle
  * enthält kein `require()`. Null in Test und Mobil oder wenn das Modul fehlt oder beim Laden wirft.
@@ -22,9 +24,9 @@ export function electronRemote<T>(): T | null {
 }
 
 /** Datei im Standardprogramm öffnen (Nachtrag 43c). null bei Erfolg, sonst die Meldung. */
-export async function openWithDefaultApp(path: string): Promise<string | null> {
+export async function openWithDefaultApp(path: string, language: DialogLanguage = {}): Promise<string | null> {
   const open = electronModule<{ shell?: { openPath?: (p: string) => Promise<string> } }>()?.shell?.openPath;
-  if (!open) return "Standardprogramm nicht verfügbar";
+  if (!open) return dialogTexts(language)["dialog.noDefault"];
   try {
     const msg = await open(path);
     return msg === "" ? null : msg;

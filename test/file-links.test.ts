@@ -1145,6 +1145,7 @@ describe("Bildtypen (Nachtrag 43c)", () => {
   });
   it("imageInfo", () => {
     expect(imageInfo(375, 812, 245760, false)).toBe("375 \u00d7 812 px \u00b7 240 KB");
+    expect(imageInfo(300, 150, 2516582, true, "en-US")).toBe("SVG · 2.4 MB");
     expect(imageInfo(300, 150, 900, true)).toBe("SVG \u00b7 900 B");
   });
 });

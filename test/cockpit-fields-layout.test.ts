@@ -80,6 +80,27 @@ beforeEach(() => {
 afterEach(() => layout.destroy());
 
 describe("Flächen", () => {
+  it("übersetzt einen offenen Feld-Zoom samt Schieber, Radarlampen und Kippschalter ohne neuen Feed-Stand", () => {
+    const sample = feedOf({ effort: "aus" });
+    feed(sample);
+    layout.zoomField("gaugeLeft");
+    const dialog = q('[role="dialog"]');
+    layout.setLanguage("en");
+    feed(sample);
+    expect(q('[role="dialog"]')).toBe(dialog);
+    expect(q(".cockpit-zoom-title").textContent).toBe("Context and tokens");
+    expect(q(".cockpit-zoom-body").textContent).toContain("142,000 tokens");
+    expect(q(".cockpit-zoom-close").getAttribute("aria-label")).toBe("Close");
+    expect(q('[role="slider"]').getAttribute("aria-valuetext")).toBe("off, level 1 of 6");
+    expect(q('.cockpit-effort-mark[data-step="aus"]').textContent).toBe("off");
+    expect(q(".cockpit-radar-lamp").getAttribute("title")).toBe("Projekt-Monitor: updated today");
+    expect(clipOf("sound").getAttribute("aria-label")).toBe("Sound and banners on");
+    layout.zoomField("vault");
+    expect(q(".cockpit-lint-button").textContent).toBe("Start lint");
+    q(".cockpit-lint-button").click();
+    expect(calls).toContain("lint");
+  });
+
   it("alle vierzehn stehen an ihrer Stelle, mit clip-path aus der Geometrie am klickbaren Element", () => {
     for (const f of FIELDS) {
       const outer = q(`.cockpit-field-${f.id}`);

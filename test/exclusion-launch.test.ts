@@ -122,7 +122,7 @@ describe("Launcher unter Windows: Settings-Datei und claude.cmd (Abend 41)", () 
     expect(code).not.toContain("WIN_EXCLUSION_NOTICE");
     expect(code).not.toContain("noch ohne Wirkung");
     // Positivprobe: die Suche findet im Launcher etwas Bekanntes.
-    expect(code).toContain("NO_VAULT_DIR");
+    expect(code).toContain("main.launcher.noVault");
   });
 
   it("ohne Ausschluss: Datei mit genau den Hooks (wie auf dem Mac)", async () => {
@@ -293,4 +293,83 @@ describe("Launcher: Shell-Tabs (Abend 41, Task 3)", () => {
     expect(plan.spawn).toMatchObject({ file: "/bin/fish", args: ["-l"] });
     expect(plan.spawn.env).toEqual({ SHELL: "/bin/fish", PATH: "/usr/bin", TERM: "xterm-256color", COLORTERM: "truecolor" });
   });
+});
+
+describe("Programmstart ohne Claude-Zusätze", () => {
+  const script = "C:\\b\\tool.ps1";
+  const ide = vi.fn(() => ({ IDE_TEST: "1" }));
+  const launcher = new Launcher(() => undefined, ide, undefined, {
+    platform: "win32", env: () => WIN_ENV, systemRoot: "D:\\Win",
+    exists: (file) => [script, "C:\\b\\codex.exe"].includes(file),
+  });
+
+  it("startet gespeicherte PowerShell-Befehle frisch mit einem Argument je Wort", async () => {
+    const plan = await launcher.plan({
+      id: "local", name: "Test", kind: "command", cwd: tmpdir(), createdAt: "",
+      commandName: "Demo", commandLine: 'tool "a b" ""',
+    }, { ...START, startKind: "restore", skipPermissions: true, exclusion: EXCLUSION });
+    expect(plan).toMatchObject({
+      ok: true, meta: { kind: "command", title: "Demo · Test" }, adoptClaudeId: null, notice: null,
+      spawn: { file: WIN_PS, args: ["-NoLogo", "-NoProfile", "-File", script, "a b", ""] },
+    });
+    if (plan.ok) {
+      expect(plan.spawn.env).not.toHaveProperty("IDE_TEST");
+      expect(plan.spawn.env).not.toHaveProperty("CLAUDE_CODE_DISABLE_MOUSE");
+    }
+    expect(ide).not.toHaveBeenCalled();
+  });
+
+  const codexRecord = { id: "local", name: "Test", kind: "codex" as const, cwd: tmpdir(), createdAt: "" };
+  const codexId = "00335600-1111-2222-3333-0123456789ab";
+
+  it("öffnet bei Wiederherstellung ohne ID die Codex-Auswahl, auch mit aktivem Claude-Schalter", async () => {
+    const plan = await launcher.plan(codexRecord, {
+      ...START, startKind: "restore", resumeConversations: true, skipPermissions: true, exclusion: EXCLUSION,
+    });
+    expect(plan).toMatchObject({
+      ok: true, meta: { kind: "codex", title: "codex · Test" }, adoptClaudeId: null, notice: null,
+      spawn: { file: "C:\\b\\codex.exe", args: ["resume"] },
+    });
+    expect(plan).not.toHaveProperty("codexSignals");
+  });
+
+  it("setzt genau die gespeicherte Codex-UUID mit der separaten Rechte-Einstellung fort", async () => {
+    const plan = await launcher.plan({ ...codexRecord, codexSessionId: codexId }, {
+      ...START, startKind: "restore", resumeConversations: true, codexSkipPermissions: true,
+    });
+    expect(plan).toMatchObject({ spawn: { args: ["resume", codexId, "--dangerously-bypass-approvals-and-sandbox"] } });
+  });
+
+  it("startet bei Neuanlage oder deaktiviertem Fortsetzen frisch", async () => {
+    for (const context of [
+      { ...START, startKind: "new" as const, resumeConversations: true },
+      { ...START, startKind: "restore" as const, resumeConversations: false },
+    ]) {
+      const plan = await launcher.plan({ ...codexRecord, codexSessionId: codexId }, context);
+      expect(plan).toMatchObject({ spawn: { args: [] } });
+    }
+  });
+});
+
+it.skipIf(ON_WINDOWS)("gibt Mac-Codex pro Start eine eigene Signaldatei und identische Hook-Argumente", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-signale-"));
+  try {
+    const launcher = new Launcher(() => undefined, undefined, undefined, {
+      platform: "darwin", env: () => ({ SHELL: "/bin/sh", PATH: "/usr/bin" }),
+      exists: (file) => file.endsWith("/codex"), codexSignalDir: dir,
+    });
+    const record = { id: "local", name: "Test", kind: "codex" as const, cwd: dir, createdAt: "" };
+    const first = await launcher.plan(record, START);
+    const second = await launcher.plan(record, START);
+    expect(first).toMatchObject({ ok: true, spawn: { env: { GLASSCOCKPIT_CODEX_SIGNAL: expect.stringContaining(dir) } } });
+    if (!first.ok || !second.ok) throw new Error("Startplan fehlt");
+    expect(first.spawn.args).toEqual(second.spawn.args);
+    expect(first.spawn.args).toContain("--no-daemon");
+    expect(first.spawn.args).not.toContain("--dangerously-bypass-hook-trust");
+    expect(first.spawn.env.GLASSCOCKPIT_CODEX_SIGNAL).not.toBe(second.spawn.env.GLASSCOCKPIT_CODEX_SIGNAL);
+    first.codexSignals?.close();
+    second.codexSignals?.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

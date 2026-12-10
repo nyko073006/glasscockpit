@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
 const src = (rel: string): string => readFileSync(join(ROOT, rel), "utf8");
 
@@ -21,7 +22,7 @@ describe("Abend 19b Handoff-Knopf: Verdrahtung (Host nur per Textprüfung, echte
   const bar = src("src/host/code-block-bar.ts");
   const reader = src("src/host/transcript-reader.ts");
   const main = src("src/main.ts");
-  const tab = src("src/host/settings-tab.ts");
+  const tab = settingsTabSource();
   const css = src("src/styles.css");
 
   it("der Wert hängt an der Cockpit-id: die View schreibt und liest ihn über this.sessionId, nie über Claude-ID oder Leser-ID", () => {
@@ -80,7 +81,7 @@ describe("Abend 19b Handoff-Knopf: Verdrahtung (Host nur per Textprüfung, echte
 
   it("die Leiste nimmt Auswahl und Reihenfolge aus barItems (core); der feste Knopf hat seine Klasse; der Kommentar nennt die Leiste über der Pane", () => {
     const code = ohneKommentare(bar);
-    expect(code).toMatch(/barItems\(blocks, handoff\)/);
+    expect(code).toMatch(/barItems\(blocks, handoff, dialogTexts\(this\.language\)\)/);
     expect(code).toMatch(/item\.kind === "handoff"\)\s*cls\.push\(`\$\{CSS_PREFIX\}code-button-handoff`\)/);
     expect(bar).not.toMatch(/unter der Pane/);
     expect(bar).toMatch(/über der Pane/);

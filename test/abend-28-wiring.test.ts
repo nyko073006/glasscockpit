@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
 
@@ -118,7 +119,7 @@ describe("Abend 28: Leser und Einstellungen verkabelt", () => {
   });
 
   it("Einstellungsseite: drei Felder im Abschnitt Benachrichtigung, direkt nach notifyOnQuestion", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const felder = [
       '"notifyOnQuestion", "Wenn eine Sitzung eine Frage hat"',
       '"quietWhileAgents", "Zwischenstände bei laufenden Agents nicht melden"',

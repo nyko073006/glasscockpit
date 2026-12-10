@@ -1,6 +1,8 @@
+import { deContent } from "./texts/de-content.ts";
 // Reine Logik für die Aufgabenliste (Markdown-Checkboxen). Kein Import von obsidian.
 
-export type ToggleResult = { ok: true; content: string; done: boolean } | { ok: false; reason: string };
+export type TaskFailure = "today.alreadyDone" | "today.alreadyOpen" | "today.notFound" | "today.ambiguous";
+export type ToggleResult = { ok: true; content: string; done: boolean } | { ok: false; reason: TaskFailure };
 export interface TaskItem { line: number; task: string | undefined; parent: number }
 export interface HeadingItem { line: number; level: number; heading: string }
 export type TaskRow =
@@ -33,10 +35,6 @@ function parseBox(line: string | undefined): Box | null {
   return { markAt: m[1].length, mark: m[2], text: m[3] ?? "" };
 }
 
-/** Gründe, wenn die Aufgabe schon im gewünschten Zustand ist (etwa der zweite Klick eines Doppelklicks): kein fremder Eingriff in die Datei. */
-export const REASON_ALREADY_DONE = "Aufgabe ist schon abgehakt";
-export const REASON_ALREADY_OPEN = "Aufgabe ist schon offen";
-
 /** Maximaler Abstand (Zeilen) der Fenstersuche, wenn die Aufgabe sich verschoben hat. */
 const SEARCH_WINDOW = 5;
 
@@ -59,13 +57,13 @@ export function toggleTask(inhalt: string, zeile: number, erwarteterText: string
         if (i >= 0 && i < lines.length && parseBox(lines[i])?.text === erwarteterText) hits.push(i);
       }
     }
-    if (hits.length === 0) return { ok: false, reason: "Aufgabe nicht gefunden" };
-    if (hits.length > 1) return { ok: false, reason: "Aufgabe mehrdeutig (gleicher Text mehrfach in der Nähe)" };
+    if (hits.length === 0) return { ok: false, reason: "today.notFound" };
+    if (hits.length > 1) return { ok: false, reason: "today.ambiguous" };
     target = hits[0];
   }
   const box = parseBox(lines[target]) as Box;
   if ((box.mark !== " ") !== erwartetErledigt) {
-    return { ok: false, reason: erwartetErledigt ? REASON_ALREADY_OPEN : REASON_ALREADY_DONE };
+    return { ok: false, reason: erwartetErledigt ? "today.alreadyOpen" : "today.alreadyDone" };
   }
   const done = box.mark === " ";
   const line = lines[target];
@@ -139,7 +137,7 @@ export function displayText(text: string): string {
   return textParts(text).map((p) => (p.kind === "text" ? p.text : p.anzeige)).join("");
 }
 
-export const TASKS_TEMPLATE = "# Glasscockpit Tasks\n\n## Heute\n\n- [ ] Erste Aufgabe\n\n## Später\n\n- [ ] Noch eine\n";
+export const TASKS_TEMPLATE = deContent["content.tasksTemplate"];
 
 /** Elternordner eines vault-relativen Pfads, von außen nach innen: "a/b/c.md" ergibt ["a", "a/b"]. */
 export function parentFolders(path: string): string[] {

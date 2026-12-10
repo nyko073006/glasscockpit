@@ -1,3 +1,4 @@
+import { texts } from "../src/core/i18n";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -55,7 +56,7 @@ describe.runIf(process.platform === "win32")("Abend 40 (3): Download unter Windo
         clearQuarantine: async () => {},
       },
     );
-    expect(r.ok, r.ok ? "" : r.reason).toBe(true);
+    expect(r.ok, r.ok ? "" : r.reason(texts("de"))).toBe(true);
 
     // Der Tausch steht sofort: das neue Paket liegt da, der Marker des alten ist weg.
     expect(existsSync(join(plugin, "native", ziel, "marker.txt"))).toBe(false);

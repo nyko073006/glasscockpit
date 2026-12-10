@@ -1,3 +1,4 @@
+import { en } from "../src/core/texts/en";
 import { describe, expect, it } from "vitest";
 import { SCROLLBACK_TEST_LINES, buildTestOutput } from "../src/core/test-output";
 
@@ -41,4 +42,12 @@ describe("Testausgabe", () => {
     const nummern = Array.from(text.matchAll(/Zeile (\d+) von 200/g), (t) => Number(t[1]));
     expect(nummern).toEqual(Array.from({ length: 200 }, (_, i) => i + 1));
   });
+});
+
+it("lokalisiert die Beschriftung, erhält aber Testzeichen und ANSI-Codes", () => {
+  const text = buildTestOutput(en);
+  expect(text).toContain("Glasscockpit: Test output");
+  expect(text).toContain("Line 200 of 200");
+  expect(text).toContain("äöüß € ÄÖÜ");
+  expect(text.match(/\x1b\[\d+m/g)).toEqual(buildTestOutput().match(/\x1b\[\d+m/g));
 });

@@ -95,6 +95,7 @@ function fileCache(content: string) {
 type Handler = (...args: unknown[]) => void;
 
 interface Welt {
+  language: { value: "de" | "en" };
   card: InstanceType<typeof TasksCard>;
   /** Meldet die (geänderten) Einstellungen an jedes Abo, wie store.onSettingsChange. */
   fireSettings: () => void;
@@ -140,6 +141,8 @@ function aufbau(o: { files?: Record<string, string>; settings?: Partial<CockpitS
       getFileByPath,
       getAbstractFileByPath: getFileByPath,
       cachedRead,
+      createFolder: async () => {},
+      create: async (path: string, content: string) => { files.set(path, content); },
       process,
       on: (event: string, cb: Handler) => {
         vaultHandlers.set(event, [...(vaultHandlers.get(event) ?? []), cb]);
@@ -200,7 +203,9 @@ function aufbau(o: { files?: Record<string, string>; settings?: Partial<CockpitS
   const el = doc.createElement("div");
   doc.body.append(el);
   const settingsHandlers = new Set<(s: CockpitSettings) => void>();
+  const language: { value: "de" | "en" } = { value: "de" };
   const deps: TasksCardDeps = {
+    uiLanguage: () => language.value,
     settings: () => settings,
     onSettingsChange: (cb) => { settingsHandlers.add(cb); return () => settingsHandlers.delete(cb); },
     now: () => now.value,
@@ -219,7 +224,7 @@ function aufbau(o: { files?: Record<string, string>; settings?: Partial<CockpitS
   card.start();
   const fireVault = (event: string, path: string) => { for (const cb of vaultHandlers.get(event) ?? []) cb({ path }); };
   return {
-    card,
+    card, language,
     fireSettings: () => { for (const cb of [...settingsHandlers]) cb(settings); },
     el, files, settings, now, cachedRead, getFileByPath, process, openLinkText, fireVault, fireToday, state, setCompleted, busy, refresh,
     briefingDone, setBriefingDone, remindersDone, setReminderDone, tasksDone, setTaskDone, setDoneOpen, doneOpen,
@@ -445,6 +450,22 @@ describe("Karte „Heute“: Eingabezeile", () => {
     expect(w.files.get(TASKS)).toBe("# Liste\n\n- [ ] Offen\n- [x] Fertig\n- [ ] Test 44\n");
   });
 
+  it("legt mit dem englischen Anlegen-Knopf eine englische Datei an und erhält sie beim Sprachwechsel", async () => {
+    const w = aufbau({ files: {} });
+    w.language.value = "en";
+    await vi.waitFor(() => {
+      w.card.redraw();
+      expect(all(w.el, "button").map((b) => b.textContent)).toContain("Create");
+    });
+    all(w.el, "button").find((b) => b.textContent === "Create")!.click();
+    const expected = "# Glasscockpit Tasks\n\n## Today\n\n- [ ] First task\n\n## Later\n\n- [ ] Another task\n";
+    await vi.waitFor(() => expect(w.files.get(TASKS)).toBe(expected));
+    w.language.value = "de";
+    w.card.redraw();
+    expect(w.files.get(TASKS)).toBe(expected);
+    w.card.stop();
+  });
+
   it("d) ohne Aufgabenliste: Feld gesperrt, Hinweis mit Pfad und Knopf „Anlegen“; Briefing-Punkte zählen weiter", async () => {
     const w = aufbau({ files: { [`${DIR}/${HEUTE}.md`]: BRIEFING } });
     await vi.waitFor(() => expect(eingabe(w).disabled).toBe(true));
@@ -565,15 +586,15 @@ describe("Karte „Heute“: Erinnerungen", () => {
     const w = aufbau({ state: { kind: "ok", items } });
     await vi.waitFor(() => expect(texts(rumpf(w), ".cockpit-today-source")).toContain("Erinnerungen"));
     w.state.set({ kind: "error", message: "Kein Zugriff auf Erinnerungen", items });
-    await vi.waitFor(() => expect(texts(rumpf(w), ".cockpit-hint")).toContain("Kein Zugriff auf Erinnerungen"));
+    await vi.waitFor(() => expect(texts(rumpf(w), ".cockpit-hint")).toContain("Erinnerungen: Kein Zugriff auf Erinnerungen"));
     const quelle = all(rumpf(w), ".cockpit-today-source").find((e) => e.textContent === "Erinnerungen")!;
-    expect(quelle.nextElementSibling?.textContent).toBe("Kein Zugriff auf Erinnerungen");
+    expect(quelle.nextElementSibling?.textContent).toBe("Erinnerungen: Kein Zugriff auf Erinnerungen");
     expect(notices).toEqual([]);
   });
 
   it("Fehler ohne fällige Einträge: Quelle und Fehlerzeile stehen trotzdem da", async () => {
     const w = aufbau({ state: { kind: "error", message: "Kein Zugriff auf Erinnerungen", items: [] } });
-    await vi.waitFor(() => expect(texts(rumpf(w), ".cockpit-hint")).toContain("Kein Zugriff auf Erinnerungen"));
+    await vi.waitFor(() => expect(texts(rumpf(w), ".cockpit-hint")).toContain("Erinnerungen: Kein Zugriff auf Erinnerungen"));
     expect(texts(rumpf(w), ".cockpit-today-source")).toEqual(["Briefing", "Erinnerungen"]);
     expect(notices).toEqual([]);
   });
@@ -1101,4 +1122,27 @@ describe("Karte „Heute“: Tagesstand der Aufgaben (Nachtrag 44e)", () => {
     expect(kopf(w).querySelector(".cockpit-progress-fill")?.getAttribute("style")).toMatch(/width: 0%/);
     expect(knopfName(w)).toBe("Erledigt (2)");
   });
+});
+
+it("wechselt die Sprache am vorhandenen Eingabefeld und unveränderten Punkten", async () => {
+  const w = aufbau({ state: {
+    kind: "error", message: "ETIMEDOUT", items: [{ id: "r1", name: "Eigenes Vorhaben", list: "Arbeit", due: "2026-11-09" }],
+  } });
+  await vi.waitFor(() => expect(w.card.data.get()).not.toBeNull());
+  const input = eingabe(w);
+  input.value = "Eigener Entwurf";
+  const reads = w.cachedRead.mock.calls.length;
+  w.language.value = "en";
+  w.card.redraw();
+  expect(kopf(w).querySelector(".cockpit-card-title")?.textContent).toBe("Today");
+  expect(eingabe(w)).toBe(input);
+  expect(input.placeholder).toBe("Task for today …");
+  expect(input.getAttribute("aria-label")).toBe("New task");
+  expect(input.value).toBe("Eigener Entwurf");
+  expect(w.el.textContent).toContain("Reminders: no response after 20 s");
+  expect(w.el.textContent).toContain("Eigenes Vorhaben");
+  expect(w.el.querySelector(".cockpit-today-since")?.textContent).toBe("since 11/09");
+  expect(knopfName(w)).toBe("Done (1)");
+  expect(w.el.querySelector(".cockpit-today-refresh")?.getAttribute("aria-label")).toBe("Refresh reminders");
+  expect(w.cachedRead.mock.calls).toHaveLength(reads);
 });

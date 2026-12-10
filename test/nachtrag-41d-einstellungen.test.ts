@@ -3,10 +3,11 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS, parseSettings } from "../src/core/settings";
 import { ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
 // Nachtrag 41d, Task 1: Startgröße und Startschrift des Datei-Viewers als Einstellungen.
 
-const tab = readFileSync(join(ROOT, "src/host/settings-tab.ts"), "utf8");
+const tab = settingsTabSource();
 const SPECS = [
   { key: "fileViewerWidthPct", vorgabe: 90, min: 40, max: 100 },
   { key: "fileViewerHeightPct", vorgabe: 90, min: 40, max: 100 },

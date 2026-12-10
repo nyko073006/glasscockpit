@@ -478,3 +478,25 @@ describe("Ausschnitt: Fenster über der Bühne", () => {
     layout = make();
   });
 });
+
+it("blendet den Einstellungsknopf im Dashboard-Kopf nur beim gesetzten hidden-Attribut aus", () => {
+  const style = document.createElement("style");
+  style.textContent = "button { display: flex }\n" + readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+  const head = document.createElement("div");
+  head.className = "cockpit-dashboard-head";
+  const button = document.createElement("button");
+  button.className = "cockpit-unset-open";
+  head.append(button);
+  document.head.append(style);
+  document.body.append(head);
+  try {
+    expect(getComputedStyle(button).display).toBe("flex");
+    button.hidden = true;
+    expect(getComputedStyle(button).display).toBe("none");
+    button.hidden = false;
+    expect(getComputedStyle(button).display).toBe("flex");
+  } finally {
+    head.remove();
+    style.remove();
+  }
+});

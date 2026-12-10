@@ -1,4 +1,6 @@
-import { Notice, Plugin, type WorkspaceLeaf, parseYaml } from "obsidian";
+import { CODEX_SIGNAL_POLL_MS, type CodexSignal } from "./core/codex-signal";
+import type { CodexSignalFile } from "./host/codex-signal-file";
+import { Notice, Plugin, type WorkspaceLeaf, parseYaml, setTooltip } from "obsidian";
 import { existsSync } from "fs";
 import { homedir } from "os";
 import { RecentSessions } from "./core/active-session";
@@ -18,7 +20,9 @@ import { ThresholdsSync } from "./core/thresholds-sync";
 import { SessionManager } from "./core/session-manager";
 import { SessionActivity, radarInputs, type RadarInput } from "./core/session-activity";
 import { StartSlots } from "./core/start-slots";
-import { type CockpitData, type DashboardArea, type DashboardMemo, type SessionKind, type SessionRecord, backupSuffix, claudeIdOf, parseDataText, planAfterLoad, reopenNotice, uniqueName } from "./core/session-model";
+import { programChoices, type SessionProgram } from "./core/programs";
+import { isClaudeLike, appearsInRadar, type CockpitData, type DashboardArea, type DashboardMemo, type SessionKind, type SessionRecord, backupSuffix, claudeIdOf, isUuid, parseDataText, planAfterLoad, reopenNotice, uniqueName } from "./core/session-model";
+import { repeatsQuestion } from "./core/attention";
 import { readSessionId } from "./core/session-state";
 import { SessionStore } from "./core/session-store";
 import { expandHome } from "./core/settings";
@@ -34,7 +38,7 @@ import { stoppedLine } from "./core/shell";
 import { DashboardView } from "./host/dashboard-view";
 import { EffortModal } from "./host/effort-modal";
 import { readOwnSessionFiles, readRadarFile } from "./host/feed-fs";
-import { CockpitFeedSource } from "./host/feed-source";
+import { CockpitFeedSource, feedSettingsKey } from "./host/feed-source";
 import { readExclusion } from "./host/exclusion-vault";
 import { readOpenHandoffs } from "./host/handoff-vault";
 import { createDebounce } from "./core/debounce";
@@ -49,10 +53,10 @@ import { Launcher, type SpawnPlan } from "./host/launcher";
 import { LaunchModal } from "./host/launch-modal";
 import { CockpitSettingTab } from "./host/settings-tab";
 import { type SessionChoice, handoffChoices } from "./core/new-session";
-import { awaitRunning, isoDay, markDismissed, markTakenUp, touchesHandoffs } from "./core/handoffs";
-import { NewSessionModal } from "./host/new-session-modal";
+import { awaitRunning, fillHandoffPrompt, isoDay, markDismissed, markTakenUp, touchesHandoffs } from "./core/handoffs";
+import { ProgramModal, NewSessionModal } from "./host/new-session-modal";
 import { createLastUsed } from "./host/last-used";
-import { withPathDirs } from "./core/platform-path";
+import { lastSegment, withPathDirs } from "./core/platform-path";
 import { cleanupStaleDownloads } from "./host/native-download";
 import { pluginDirOf } from "./host/native-download-fetch";
 import { SettingsFiles } from "./host/settings-files";
@@ -64,7 +68,8 @@ import { TelegramNotifier } from "./host/telegram-notify";
 import { TerminalView } from "./host/terminal-view";
 import { openTerminalPath } from "./host/file-links";
 import { FileViewerModal } from "./host/file-viewer-modal";
-import { hostPlatform, vaultBasePath } from "./host/host-platform";
+import { hostPlatform, obsidianLanguage, vaultBasePath } from "./host/host-platform";
+import { resolveLanguage, texts, type Reason, type Language } from "./core/i18n";
 import { openVaultFile } from "./host/vault-open";
 import { transcriptFs, writeFileAtomic } from "./host/usage-fs";
 
@@ -72,6 +77,25 @@ import { transcriptFs, writeFileAtomic } from "./host/usage-fs";
 
 // Nur Verkabelung: Logik gehört nach src/core, Zugriffe auf Obsidian und Node nach src/host.
 export default class GlasscockpitPlugin extends Plugin {
+  uiLanguage(): Language {
+    return this.store?.language() ?? resolveLanguage("auto", obsidianLanguage());
+  }
+
+  private uiTexts() { return texts(this.uiLanguage()); }
+
+  private readonly dialogLanguage = {
+    texts: () => this.uiTexts(),
+    onTextChange: (refresh: () => void) => {
+      let language = this.uiLanguage();
+      return this.store?.onSettingsChange(() => {
+        const next = this.uiLanguage();
+        if (next === language) return;
+        language = next;
+        refresh();
+      }) ?? (() => {});
+    },
+  };
+
   /** Abend 40: der Lader von node-pty, gesetzt in onload vor der NodePtyFactory. Der Download liest ihn (isLoaded). */
   nativeLoader!: NativeLoader;
   private manager: SessionManager | null = null;
@@ -96,6 +120,8 @@ export default class GlasscockpitPlugin extends Plugin {
   // Limit ohne Lücke: Plätze für Starts, die noch auf Login-Shell und Transkript-Suche warten.
   private readonly slots = new StartSlots();
   // Wie die nächste Sitzung dieser id startet (new, restart, frisch); fehlt der Eintrag, ist es ein restore.
+  private readonly codexSignals = new Map<string, CodexSignalFile>();
+  private pollCodexIds?: () => void;
   private readonly pendingStart = new Map<string, { startKind: StartKind; fresh: boolean; prompt?: string }>();
 
   async onload(): Promise<void> {
@@ -109,28 +135,30 @@ export default class GlasscockpitPlugin extends Plugin {
     const pfad = `${this.manifest.dir}/data.json`;
     const adapter = this.app.vault.adapter;
     let data: CockpitData;
-    let reason: string | null;
+    let reason: Reason | null;
     try {
       ({ data, reason } = parseDataText((await adapter.exists(pfad)) ? await adapter.read(pfad) : null));
     } catch (fehler) {
       ({ data } = parseDataText(null));
-      reason = `data.json nicht lesbar: ${fehler instanceof Error ? fehler.message : String(fehler)}`;
+      reason = (t) => t["main.dataUnreadable"](fehler instanceof Error ? fehler.message : String(fehler));
     }
     if (reason !== null) {
-      console.warn(`Glasscockpit: ${reason}`);
+      const t = texts(resolveLanguage(data.settings.language, obsidianLanguage()));
+      const message = reason(t);
+      console.warn(`Glasscockpit: ${message}`);
       // Kaputte Datei sichern, bevor der erste Tab den Store beschreibt und sie überschreibt.
       let sicherung = "";
       try {
         if (await adapter.exists(pfad)) {
           const ziel = `${pfad}.${backupSuffix(new Date())}`;
           await adapter.copy(pfad, ziel);
-          sicherung = ` Sicherung: ${ziel.slice(ziel.lastIndexOf("/") + 1)}.`;
+          sicherung = t["main.backup"](ziel.slice(ziel.lastIndexOf("/") + 1));
         }
       } catch (fehler) {
         console.error("Glasscockpit: Sicherung der data.json fehlgeschlagen", fehler);
-        sicherung = ` Sicherung fehlgeschlagen: ${fehler instanceof Error ? fehler.message : String(fehler)}.`;
+        sicherung = t["main.backupFailed"](fehler instanceof Error ? fehler.message : String(fehler));
       }
-      new Notice(`Glasscockpit: ${reason}. Starte mit leerer Sitzungsliste.${sicherung}`, 15000);
+      new Notice(t["main.emptyList"](message, sicherung), 15000);
     }
     const store = new SessionStore(
       data,
@@ -139,8 +167,9 @@ export default class GlasscockpitPlugin extends Plugin {
       undefined,
       (fehler) => {
         console.error("Glasscockpit: data.json nicht gespeichert", fehler);
-        new Notice("Glasscockpit: Sitzungen nicht gespeichert (siehe Konsole)", 10000);
+        new Notice(this.uiTexts()["main.saveFailed"], 10000);
       },
+      obsidianLanguage,
     );
     this.store = store;
     const home = homedir();
@@ -161,7 +190,7 @@ export default class GlasscockpitPlugin extends Plugin {
     this.register(store.onSettingsChange(applyTabShadow));
     this.register(() => document.body.removeClass(TAB_SHADOW_CLASS));
 
-    this.nativeLoader = new NativeLoader(this.app, this.manifest);
+    this.nativeLoader = new NativeLoader(this.app, this.manifest, { texts: () => this.uiTexts() });
     // Abend 40: Reste früherer Downloads (.native-download-*) wegräumen. Ein Ordner, dessen .node noch geladen ist, bleibt liegen
     // und kommt beim nächsten Laden wieder dran; wirft nie.
     const pluginDir = pluginDirOf(this.app, this.manifest);
@@ -177,7 +206,7 @@ export default class GlasscockpitPlugin extends Plugin {
     const settingsFiles = new SettingsFiles(platform === "win32" ? pluginDir : null);
     settingsFiles.clear();
     this.settingsFiles = settingsFiles;
-    const ptyFactory = new NodePtyFactory(this.nativeLoader, platform);
+    const ptyFactory = new NodePtyFactory(this.nativeLoader, platform, () => this.uiTexts());
     // Eskalation SIGHUP, nach KILL_ESCALATION_MS SIGKILL. Der Timer gehört dem Fenster, nicht dem Plugin
     // (registerInterval): Er muss auch nach dem Entladen noch feuern. SIGKILL geht an die Prozessgruppe.
     // Unter Windows keine Signale: pty.kill() ohne Argument, nach der Frist taskkill /T /F auf den Baum.
@@ -195,14 +224,14 @@ export default class GlasscockpitPlugin extends Plugin {
       clear: (handle) => window.clearTimeout(handle as number),
     });
     const launcher = new Launcher(
-      (reason) => new Notice(`Glasscockpit: PATH der Login-Shell nicht lesbar (${reason}), nehme die feste Liste.`, 10000),
+      (reason) => new Notice(this.uiTexts()["main.pathFallback"](reason), 10000),
       // IDE-Brücke (Abend 16): erst nach dem Start des Servers, nur für Claude-Sitzungen.
       async () => {
         await this.ide?.ready();
         return this.ide?.env() ?? null;
       },
       undefined,
-      { platform, env: () => process.env, settingsFiles, systemRoot: process.env.SystemRoot },
+      { texts: () => this.uiTexts(), platform, env: () => process.env, codexSignalDir: pluginDir ?? undefined, settingsFiles, systemRoot: process.env.SystemRoot },
     );
     this.manager = manager;
     this.tracker = tracker;
@@ -212,6 +241,7 @@ export default class GlasscockpitPlugin extends Plugin {
 
     // IDE-Brücke (Abend 16): Server und Editor-Anbindung nach der Einstellung ideBridge; Fehler nur in der Konsole.
     const ide = new IdeBridge(this, this.app, {
+      ...this.dialogLanguage,
       settings: () => store.settings(),
       platform,
       vaultBase: () => {
@@ -223,7 +253,7 @@ export default class GlasscockpitPlugin extends Plugin {
       ptyPid: (id) => manager.pidOf(id),
       home: homedir(),
       // Diff-Ansicht (Abend 17): Verbindung zu Sitzung über die pid; ein wartender Diff markiert die Sitzung als „Frage“.
-      sessions: () => manager.ids().map((id) => ({ id, pid: manager.pidOf(id) })),
+      sessions: () => manager.ids().filter((id) => isClaudeLike(store.get(id)?.kind)).map((id) => ({ id, pid: manager.pidOf(id) })),
       attention: (id) => this.viewsOf(id)[0]?.signalAttention("question"),
     });
     this.ide = ide;
@@ -234,21 +264,43 @@ export default class GlasscockpitPlugin extends Plugin {
     void this.exclusionFor(store.settings());
     this.register(store.onSettingsChange(() => void this.exclusionFor(store.settings())));
 
-    const telegram = new TelegramNotifier({ settings: () => store.settings(), record: (id) => store.get(id), home: homedir(), platform });
+    const telegram = new TelegramNotifier({ texts: () => this.uiTexts(), settings: () => store.settings(), record: (id) => store.get(id), home: homedir(), platform });
 
+    const pollCodex = (closing = false) => {
+      for (const [id, file] of this.codexSignals) {
+        const exists = manager.has(id);
+        const running = manager.isRunning(id);
+        for (const signal of file.read()) {
+          if (signal.kind === "session") store.setCodexSessionId(id, signal.id);
+          if (!closing && exists) this.receiveCodexSignal(id, signal, telegram);
+        }
+        if (closing || !running) {
+          this.codexSignals.delete(id);
+          file.close();
+        }
+      }
+    };
+    this.pollCodexIds = () => pollCodex(true);
+    this.register(manager.onChange(() => pollCodex()));
+    this.registerInterval(window.setInterval(pollCodex, CODEX_SIGNAL_POLL_MS));
     this.registerView(
       VIEW_TYPE_TERMINAL,
       (leaf) =>
         new TerminalView(leaf, {
+          ...this.dialogLanguage,
           manager,
           tracker,
           ptyFactory,
           plan: (id) => this.planFor(id),
+          codexStarted: (id, plan) => {
+            if (plan.clearCodexId) store.setCodexSessionId(id, null);
+            if (plan.codexSignals) this.codexSignals.set(id, plan.codexSignals);
+          },
           vaultBase: () => {
             return vaultBasePath(this.app);
           },
           record: (id) => store.get(id),
-          rename: (id, name) => store.rename(id, name),
+          rename: (id, name) => store.rename(id, name, this.uiTexts()),
           onRecordChange: (cb) => store.onChange(cb),
           restart: (id) => void this.restartSession(id),
           stop: (id) => this.stopSession(id),
@@ -262,7 +314,7 @@ export default class GlasscockpitPlugin extends Plugin {
             markSeen: (sessionId) => { this.activity.markSeen(sessionId); feedSource.changed(); },
             lastSignal: (sessionId) => this.activity.get(sessionId)?.signal,
           },
-          adoptClaudeId: (sessionId, claudeId) => store.setClaudeSessionId(sessionId, claudeId),
+          adoptClaudeId: (sessionId, claudeId) => store.setClaudeSessionId(sessionId, claudeId, this.uiTexts()),
           handoffs: this.handoffs,
           handoffCheck: (sessionId) => this.handoffCheckFor(sessionId),
           openPath: (target, refocus) => void openTerminalPath(target, {
@@ -272,7 +324,7 @@ export default class GlasscockpitPlugin extends Plugin {
             },
             vaultPaths,
             openInVault: async (rel, t) => (await openVaultFile(this.app, rel, t.line === null ? null : { line: t.line, col: t.col })) !== null,
-            openInModal: (t) => new FileViewerModal(this.app, t, { maxMb: store.settings().fileViewerMaxMb, autocomplete: store.settings().fileViewerAutocomplete, fontSize: store.settings().fileViewerFontSize, widthPct: store.settings().fileViewerWidthPct, heightPct: store.settings().fileViewerHeightPct, markdown: store.settings().fileViewerMarkdown, images: store.settings().fileViewerImages, imageMaxMb: store.settings().fileViewerImageMaxMb, mdCommands: store.settings().fileViewerMdCommands, mdColors: { text: store.settings().fileViewerMdText, code: store.settings().fileViewerMdCode, command: store.settings().fileViewerMdCommand, heading: store.settings().fileViewerMdHeading, link: store.settings().fileViewerMdLink, marker: store.settings().fileViewerMdMarker, frontmatter: store.settings().fileViewerMdFrontmatter }, home: homedir(), onClosed: refocus }).open(),
+            openInModal: (t) => new FileViewerModal(this.app, t, { ...this.dialogLanguage, maxMb: store.settings().fileViewerMaxMb, autocomplete: store.settings().fileViewerAutocomplete, fontSize: store.settings().fileViewerFontSize, widthPct: store.settings().fileViewerWidthPct, heightPct: store.settings().fileViewerHeightPct, markdown: store.settings().fileViewerMarkdown, images: store.settings().fileViewerImages, imageMaxMb: store.settings().fileViewerImageMaxMb, mdCommands: store.settings().fileViewerMdCommands, mdColors: { text: store.settings().fileViewerMdText, code: store.settings().fileViewerMdCode, command: store.settings().fileViewerMdCommand, heading: store.settings().fileViewerMdHeading, link: store.settings().fileViewerMdLink, marker: store.settings().fileViewerMdMarker, frontmatter: store.settings().fileViewerMdFrontmatter }, home: homedir(), onClosed: refocus }).open(),
           }),
           alertGate: (sessionId) => {
             const now = Date.now();
@@ -338,8 +390,9 @@ export default class GlasscockpitPlugin extends Plugin {
       settings: () => store.settings(),
       now: () => Date.now(),
       radarInputs: () => this.radarInputs(),
+      claudeControls: () => this.claudeControlsAvailable(),
       active: () => this.activeFeedSession(),
-      ownClaudeIds: () => store.all().map((r) => claudeIdOf(r)),
+      ownClaudeIds: () => store.all().filter((r) => isClaudeLike(r.kind)).map((r) => claudeIdOf(r)),
       tokens: () => tokensToday(counter.state(), counter.asOf()),
       repos: () => repoScan.snapshot(),
       day: () => dayScan.snapshot(),
@@ -358,15 +411,23 @@ export default class GlasscockpitPlugin extends Plugin {
       log: (m) => console.warn(m),
     });
     // Radar-Liste geändert (Einstellungsseite): sofort neu lesen, sonst bleiben die Lampen bis zum nächsten Takt alt.
-    let radarKey = JSON.stringify(store.settings().radars);
+    let feedKey = feedSettingsKey(store.settings());
     this.register(store.onSettingsChange((s) => {
-      const key = JSON.stringify(s.radars);
-      if (key === radarKey) return;
-      radarKey = key;
+      const key = feedSettingsKey(s);
+      if (key === feedKey) return;
+      feedKey = key;
       void feedSource.refresh();
     }));
     // Übergabe-Lampe (43j): neue aktive Sitzung (touchLeaf) oder neue Claude-ID (/clear, /resume) sofort neu rechnen, nicht erst im Takt.
-    this.feedRefresh = () => void feedSource.refresh();
+    let lastFeedSession = this.activeSessionId();
+    this.feedRefresh = () => {
+      lastFeedSession = this.activeSessionId();
+      feedSource.changed();
+      void feedSource.refresh();
+    };
+    this.registerEvent(this.app.workspace.on("layout-change", () => {
+      if (this.activeSessionId() !== lastFeedSession) this.feedRefresh?.();
+    }));
     this.register(() => { this.feedRefresh = null; });
     this.register(store.onChange(() => this.feedRefresh?.()));
     this.register(repoScan.subscribe(() => feedSource.changed()));
@@ -385,6 +446,7 @@ export default class GlasscockpitPlugin extends Plugin {
       VIEW_TYPE_DASHBOARD,
       (leaf) =>
         new DashboardView(leaf, {
+          uiLanguage: () => this.uiLanguage(),
           settings: () => store.settings(),
           onSettingsChange: (cb) => store.onSettingsChange(cb),
           pull,
@@ -423,25 +485,35 @@ export default class GlasscockpitPlugin extends Plugin {
 
     this.addSettingTab(new CockpitSettingTab(this.app, this, store, hostPlatform()));
 
-    this.addRibbonIcon("layout-dashboard", "Glasscockpit: Dashboard öffnen", () => {
+    const dashboardRibbon = this.addRibbonIcon("layout-dashboard", this.uiTexts()["main.dashboardRibbon"], () => {
       void this.openDashboard();
     });
 
+    const commandTexts = texts(this.uiLanguage());
     this.addCommand({
       id: "open-dashboard",
-      name: "Dashboard öffnen",
+      name: commandTexts["command.open-dashboard"],
       callback: () => {
         void this.openDashboard();
       },
     });
 
-    this.addRibbonIcon("square-terminal", "Glasscockpit: Terminal öffnen", () => {
+    const terminalRibbon = this.addRibbonIcon("square-terminal", this.uiTexts()["main.terminalRibbon"], () => {
       void this.openTerminal();
     });
 
+    let ribbonLanguage = this.uiLanguage();
+    this.register(store.onSettingsChange(() => {
+      const language = this.uiLanguage();
+      if (language === ribbonLanguage) return;
+      ribbonLanguage = language;
+      setTooltip(dashboardRibbon, texts(language)["main.dashboardRibbon"], { placement: "right" });
+      setTooltip(terminalRibbon, texts(language)["main.terminalRibbon"], { placement: "right" });
+    }));
+
     this.addCommand({
       id: "open-cockpit-split",
-      name: "Cockpit-Ansicht öffnen",
+      name: commandTexts["command.open-cockpit-split"],
       callback: () => {
         void this.openCockpitSplit();
       },
@@ -449,7 +521,7 @@ export default class GlasscockpitPlugin extends Plugin {
 
     this.addCommand({
       id: "open-terminal",
-      name: "Terminal öffnen",
+      name: commandTexts["command.open-terminal"],
       callback: () => {
         void this.openTerminal();
       },
@@ -457,16 +529,16 @@ export default class GlasscockpitPlugin extends Plugin {
 
     this.addCommand({
       id: "create-tasks-file",
-      name: "Aufgabenliste anlegen",
+      name: commandTexts["command.create-tasks-file"],
       // Danach das Dashboard nach vorn, dort steht die Liste (Abnahme 05.10.2026).
       callback: async () => {
-        if (await createTasksFile(this.app, store.settings().tasksFile)) await this.openDashboard();
+        if (await createTasksFile(this.app, store.settings().tasksFile, () => this.uiLanguage())) await this.openDashboard();
       },
     });
 
     this.addCommand({
       id: "new-session",
-      name: "Neue Sitzung",
+      name: commandTexts["command.new-session"],
       callback: () => {
         void this.openNewSessionModal(store);
       },
@@ -474,7 +546,7 @@ export default class GlasscockpitPlugin extends Plugin {
 
     this.addCommand({
       id: "new-shell",
-      name: "Neue Shell",
+      name: commandTexts["command.new-shell"],
       callback: () => {
         void this.createSession({ cwd: homedir(), baseName: "Shell", kind: "shell" });
       },
@@ -482,7 +554,7 @@ export default class GlasscockpitPlugin extends Plugin {
 
     this.addCommand({
       id: "new-claude-session",
-      name: "Neue Claude-Sitzung",
+      name: commandTexts["command.new-claude-session"],
       callback: () => {
         void this.createSession({ cwd: this.vaultPath(), baseName: "claude", kind: "claude" });
       },
@@ -490,36 +562,47 @@ export default class GlasscockpitPlugin extends Plugin {
 
     this.addCommand({
       id: "new-claude-session-home",
-      name: "Neue Claude-Sitzung im Home",
+      name: commandTexts["command.new-claude-session-home"],
       callback: () => {
         void this.createSession({ cwd: homedir(), baseName: "claude", kind: "claude" });
       },
     });
 
     this.addCommand({
+      id: "new-codex-session",
+      name: commandTexts["command.new-codex-session"],
+      callback: () => { void this.openCodexSession(store); },
+    });
+
+    this.addCommand({
+      id: "new-custom-session",
+      name: commandTexts["command.new-custom-command-session"],
+      checkCallback: (checking) => {
+        if (store.settings().customCommands.length === 0) return false;
+        if (!checking) void this.openNewSessionModal(store, undefined, true);
+        return true;
+      },
+    });
+
+    this.addCommand({
       id: "restart-fresh",
-      name: "Sitzung frisch starten",
-      callback: () => {
+      name: commandTexts["command.restart-fresh"],
+      checkCallback: (checking) => {
         const id = this.activeSessionId();
-        if (!id) {
-          new Notice("Keine Terminal-Sitzung aktiv");
-          return;
-        }
-        const kind = store.get(id)?.kind;
-        if (kind !== "claude" && kind !== "agent") {
-          new Notice("Nur für Claude-Sitzungen");
-          return;
-        }
-        // Neue Claude-ID, die alte Unterhaltung bleibt erhalten, unabhängig von „Unterhaltung fortsetzen“.
-        void this.restartSession(id, true);
+        if (!id || !isClaudeLike(store.get(id)?.kind)) return false;
+        if (!checking) void this.restartSession(id, true);
+        return true;
       },
     });
 
     this.addCommand({
       id: "copy-session-id",
-      name: "Session-ID kopieren",
+      name: commandTexts["command.copy-session-id"],
       checkCallback: (checking) => {
-        const id = this.app.workspace.getActiveViewOfType(TerminalView)?.claudeSessionId();
+        const record = store.get(this.activeSessionId() ?? "");
+        const id = record?.kind === "codex"
+          ? (isUuid(record.codexSessionId) ? record.codexSessionId : null)
+          : this.app.workspace.getActiveViewOfType(TerminalView)?.claudeSessionId();
         if (!id) return false;
         if (!checking) void this.copySessionId(id);
         return true;
@@ -528,13 +611,13 @@ export default class GlasscockpitPlugin extends Plugin {
 
     this.addCommand({
       id: "copy-last-code-block",
-      name: "Letzten Codeblock kopieren",
+      name: commandTexts["command.copy-last-code-block"],
       checkCallback: (checking) => {
         const view = this.app.workspace.getActiveViewOfType(TerminalView);
         if (!view?.claudeSessionId()) return false;
         if (!checking) {
           void view.copyLastCodeBlock().then((found) => {
-            if (!found) new Notice("Kein Codeblock in der letzten Antwort");
+            if (!found) new Notice(this.uiTexts()["main.noCode"]);
           });
         }
         return true;
@@ -543,7 +626,7 @@ export default class GlasscockpitPlugin extends Plugin {
 
     this.addCommand({
       id: "open-session-in-split",
-      name: "Aktive Sitzung in neuem Split öffnen",
+      name: commandTexts["command.open-session-in-split"],
       checkCallback: (checking) => {
         const id = this.app.workspace.getActiveViewOfType(TerminalView)?.currentSessionId();
         if (!id) return false;
@@ -554,7 +637,7 @@ export default class GlasscockpitPlugin extends Plugin {
 
     this.addCommand({
       id: "write-test-output",
-      name: "Testausgabe schreiben",
+      name: commandTexts["command.write-test-output"],
       checkCallback: (checking) => {
         const view = this.findTerminalView();
         if (!view) return false;
@@ -565,7 +648,7 @@ export default class GlasscockpitPlugin extends Plugin {
 
     this.addCommand({
       id: "diagnose-sessions",
-      name: "Diagnose",
+      name: commandTexts["command.diagnose-sessions"],
       callback: () => {
         void this.showDiagnosis();
       },
@@ -573,8 +656,8 @@ export default class GlasscockpitPlugin extends Plugin {
 
     this.addCommand({
       id: "mention-selection",
-      name: "Auswahl an Claude erwähnen",
-      callback: () => this.mentionSelection(),
+      name: commandTexts["command.mention-selection"],
+      checkCallback: (checking) => this.checkClaudeAction(checking, () => this.mentionSelection()),
     });
 
     // Launcher (Abend 8): Ziel ist die zuletzt aktive Terminal-Sitzung, nicht das aktive Leaf (ein Klick ins Dashboard ändert das).
@@ -582,55 +665,52 @@ export default class GlasscockpitPlugin extends Plugin {
 
     this.addCommand({
       id: "next-effort",
-      name: "Effort für nächste Sitzung",
-      callback: () => {
+      name: commandTexts["command.next-effort"],
+      checkCallback: (checking) => this.checkClaudeAction(checking, () => {
         new EffortModal(this.app, store.settings().nextEffort, (step) => {
           const result = store.updateSetting("nextEffort", step);
-          new Notice(result.ok ? `Effort für die nächste Sitzung: ${step}` : `Effort nicht gesetzt: ${result.reason}`);
-        }).open();
-      },
+          const t = this.uiTexts();
+          new Notice(result.ok ? t["main.effort"](step === "aus" ? t["settings.nextEffort.opt.aus"] : step) : t["main.effortFailed"](result.reason(t)));
+        }, this.dialogLanguage).open();
+      }),
     });
 
     this.addCommand({
       id: "toggle-telegram",
-      name: "Telegram an/aus",
+      name: commandTexts["command.toggle-telegram"],
       callback: () => {
         const on = this.toggleTelegram(store);
-        new Notice(`Telegram ${on ? "an" : "aus"}`);
+        const t = this.uiTexts();
+        new Notice(t["main.telegram"](on ? t["main.on"] : t["main.off"]));
       },
     });
 
     this.addCommand({
       id: "toggle-sound",
-      name: "Ton an/aus",
+      name: commandTexts["command.toggle-sound"],
       callback: () => {
         const on = this.toggleSound(store);
-        new Notice(`Ton ${on ? "an" : "aus"}`);
+        const t = this.uiTexts();
+        new Notice(t["main.sound"](on ? t["main.on"] : t["main.off"]));
       },
     });
 
     this.addCommand({
       id: "launch-skill",
-      name: "Skill starten",
-      callback: () => {
-        void this.openLauncher("skill");
-      },
+      name: commandTexts["command.launch-skill"],
+      checkCallback: (checking) => this.checkClaudeAction(checking, () => { void this.openLauncher("skill"); }),
     });
 
     this.addCommand({
       id: "launch-agent",
-      name: "Agent starten",
-      callback: () => {
-        void this.openLauncher("agent");
-      },
+      name: commandTexts["command.launch-agent"],
+      checkCallback: (checking) => this.checkClaudeAction(checking, () => { void this.openLauncher("agent"); }),
     });
 
     this.addCommand({
       id: "insert-slash",
-      name: "Slash-Befehl einfügen",
-      callback: () => {
-        void this.openLauncher("command");
-      },
+      name: commandTexts["command.insert-slash"],
+      checkCallback: (checking) => this.checkClaudeAction(checking, () => { void this.openLauncher("command"); }),
     });
 
     // Eintrag ohne Tab wegräumen, oder nach dem Abschalten die Tabs und die Cockpit-Ansicht vom Merkzettel wieder öffnen (Abend 19c, 19e).
@@ -657,7 +737,7 @@ export default class GlasscockpitPlugin extends Plugin {
       this.touchLeaf(this.app.workspace.getActiveViewOfType(TerminalView)?.leaf ?? null);
     });
 
-    new Notice("Glasscockpit geladen");
+    new Notice(this.uiTexts()["main.loaded"]);
   }
 
   onunload(): void {
@@ -669,11 +749,33 @@ export default class GlasscockpitPlugin extends Plugin {
     if (this.usageTimer !== null) window.clearInterval(this.usageTimer);
     this.usageTimer = null;
     // PTY-Kinder sterben sonst erst mit dem Renderer. Die Leaves selbst bleiben.
+    this.pollCodexIds?.();
     this.tracker?.dispose();
     void this.store?.flush();
     // Eskalation läuft über Fenster-Timer weiter, auch wenn das Plugin schon entladen ist.
     void this.manager?.killAll();
     this.settingsFiles?.clear();
+  }
+
+  private receiveCodexSignal(id: string, signal: CodexSignal, telegram: TelegramNotifier): void {
+    const views = this.viewsOf(id);
+    const active = this.app.workspace.getActiveViewOfType(TerminalView);
+    const view = views.find(v => v === active) ?? views.find(v => v.contentEl.isShown()) ?? views[0];
+    if (signal.kind === "idle" || signal.kind === "session") {
+      this.activity.forget(id);
+      this.feedRefresh?.();
+      for (const split of views) split.codexAttention("idle");
+    } else if (signal.signal === "busy") {
+      this.activity.record(id, "busy", Date.now());
+      for (const split of views) split.codexAttention("idle");
+      this.feedRefresh?.();
+    } else if (view) {
+      view.codexAttention(signal.signal);
+    } else if (!repeatsQuestion(this.activity.get(id)?.signal, signal.signal)) {
+      this.activity.record(id, signal.signal, Date.now());
+      this.feedRefresh?.();
+      void telegram.notify(id, signal.signal);
+    }
   }
 
   /** Das aktive Terminal, sonst das erste offene. */
@@ -693,7 +795,7 @@ export default class GlasscockpitPlugin extends Plugin {
     if (!manager || !store) return [];
     const sessions = manager.ids().flatMap((id) => {
       const record = store.get(id);
-      if (!record || record.kind === "shell") return [];
+      if (!record || !appearsInRadar(record.kind)) return [];
       const stats = manager.stats(id);
       return [{ id, name: record.name, cwd: record.cwd, running: stats?.running ?? false, exitCode: stats?.exitCode ?? null }];
     });
@@ -703,7 +805,7 @@ export default class GlasscockpitPlugin extends Plugin {
   /** Übergabe-Check einer Cockpit-Sitzung (Lampe, später Rückfrage vor /clear); null bei unbekannter oder Shell-Sitzung. */
   private async handoffCheckFor(sessionId: string): Promise<HandoffCheck | null> {
     const record = this.store?.get(sessionId);
-    if (!record || record.kind === "shell" || !this.store) return null;
+    if (!record || !isClaudeLike(record.kind) || !this.store) return null;
     const s = this.store.settings();
     const platform = hostPlatform();
     const env = withPathDirs(process.env, await (this.launcher?.pathDirs() ?? Promise.resolve([])), platform);
@@ -717,7 +819,7 @@ export default class GlasscockpitPlugin extends Plugin {
   private activeFeedSession(): { id: string; name: string; claudeId: string } | null {
     const id = this.activeSessionId();
     const record = id ? this.store?.get(id) : null;
-    return id && record ? { id, name: record.name, claudeId: claudeIdOf(record) } : null;
+    return id && record && isClaudeLike(record.kind) ? { id, name: record.name, claudeId: claudeIdOf(record) } : null;
   }
 
   /**
@@ -731,11 +833,12 @@ export default class GlasscockpitPlugin extends Plugin {
       openNote: (path) => void this.openNote(path),
       startLint: () => {
         const cmd = store.settings().lintCommand;
-        if (!isUnset(cmd)) this.sendToActive(buildSend(cmd));
+        if (!isUnset(cmd) && this.claudeControlsAvailable()) this.sendToActive(buildSend(cmd));
       },
       setEffort: (step) => {
+        if (!this.claudeControlsAvailable()) return;
         const result = store.updateSetting("nextEffort", step);
-        if (!result.ok) new Notice(`Effort nicht gesetzt: ${result.reason}`);
+        if (!result.ok) new Notice(this.uiTexts()["main.effortFailed"](result.reason(this.uiTexts())));
       },
       toggleTelegram: () => { this.toggleTelegram(store); },
       toggleSound: () => { this.toggleSound(store); },
@@ -748,70 +851,105 @@ export default class GlasscockpitPlugin extends Plugin {
   private readonly handoffsInFlight = new Set<string>();
 
   /** Dialog „Wo soll claude starten?“: Command „Neue Sitzung“ und das Plus auf dem Knauf des Schalthebels (Feld newSession). */
-  private async openNewSessionModal(store: SessionStore): Promise<void> {
+  private async openNewSessionModal(store: SessionStore, program?: SessionProgram, onlyCustom = false): Promise<void> {
+    if (!program) {
+      const codexAvailable = !onlyCustom && (await this.launcher?.programAvailable("codex") ?? false);
+      const { customCommands, defaultProgram } = store.settings();
+      const programs = programChoices(customCommands, codexAvailable, defaultProgram, onlyCustom);
+      if (programs.length === 0) return;
+      if (programs.length > 1 || onlyCustom) {
+        new ProgramModal(this.app, this.dialogLanguage, programs, (selected) => {
+          void this.openNewSessionModal(store, selected);
+        }).open();
+        return;
+      }
+      program = programs[0];
+    }
+    const selected = program;
     const s = store.settings();
     let handoffs: SessionChoice[] = [];
     try {
-      const r = await readOpenHandoffs(this.app.vault, s, parseYaml, homedir(), hostPlatform());
-      for (const e of r.errors) console.warn(`Glasscockpit: ${e}`);
-      handoffs = handoffChoices(r.items, this.vaultPath(), s.handoffPrompt, (d) => existsSync(d), this.handoffsInFlight, hostPlatform());
+      if (selected.kind === "claude") {
+        const r = await readOpenHandoffs(this.app.vault, s, parseYaml, homedir(), hostPlatform());
+        for (const e of r.errors) console.warn(`Glasscockpit: ${e}`);
+        handoffs = handoffChoices(r.items, this.vaultPath(), s.handoffPrompt, (d) => existsSync(d), this.handoffsInFlight, hostPlatform());
+      }
     } catch (e) {
       console.warn("Glasscockpit: Handoffs nicht lesbar, Menü ohne Weiter-Einträge", e);
     }
     new NewSessionModal(this.app, {
+      ...this.dialogLanguage,
       vaultPath: () => this.vaultPath(),
+      programName: selected.kind === "claude" ? undefined : selected.name,
       projectsRoot: () => store.settings().projectsRoot,
       hiddenDirs: () => store.settings().hiddenProjectDirs,
       handoffs,
       // Eine Lesefunktion je geöffnetem Dialog (der Zwischenspeicher gilt nur für ihn), die Einstellung wird bei jedem Aufruf frisch gelesen.
-      lastUsed: (() => {
+      lastUsed: selected.kind === "claude" ? (() => {
         let f: ((cwd: string) => number) | undefined;
         return () => store.settings().newSessionOrder === "recent" ? (f ??= createLastUsed()) : undefined;
-      })(),
+      })() : () => undefined,
       choose: (choice) => {
         if (choice.handoff) { void this.takeUpHandoff(choice, choice.handoff); return; }
-        void this.createSession({ cwd: choice.cwd, baseName: choice.baseName, kind: "claude" });
+        void this.createSession({
+          cwd: choice.cwd,
+          baseName: selected.kind === "claude" ? choice.baseName : lastSegment(hostPlatform(), choice.cwd) || choice.baseName,
+          kind: selected.kind,
+          ...(selected.kind === "command" ? { commandName: selected.name, commandLine: selected.commandLine } : {}),
+        });
       },
       dismiss: (choice) => this.dismissHandoff(choice),
     }).open();
+  }
+
+  private async openCodexSession(store: SessionStore): Promise<void> {
+    if (!(await this.launcher?.programAvailable("codex"))) {
+      new Notice(this.uiTexts()["main.codexNotFound"]);
+      return;
+    }
+    await this.openNewSessionModal(store, { kind: "codex", name: "codex" });
   }
 
   /** Nachtrag 43g: Handoff aus dem Dialog wegmachen; der Zähler „<n> offen“ folgt über das modify-Ereignis. */
   private async dismissHandoff(choice: SessionChoice): Promise<boolean> {
     const path = choice.handoff?.path;
     if (!path) return false;
-    if (this.handoffsInFlight.has(path)) { new Notice("Glasscockpit: Handoff wird gerade aufgenommen."); return false; }
+    if (this.handoffsInFlight.has(path)) { new Notice(this.uiTexts()["main.handoffInFlight"]); return false; }
     const file = this.app.vault.getFileByPath(path);
-    if (!file) { new Notice(`Glasscockpit: Handoff nicht gefunden: ${path}`); return false; }
+    if (!file) { new Notice(this.uiTexts()["main.handoffMissing"](path)); return false; }
     try {
-      await this.app.vault.process(file, (data) => { const m = markDismissed(data, isoDay(new Date())); if (!m.ok) throw new Error(m.reason); return m.content; });
+      await this.app.vault.process(file, (data) => { const m = markDismissed(data, isoDay(new Date()), this.uiTexts()); if (!m.ok) throw new Error(m.reason); return m.content; });
       return true;
     } catch (e) {
-      new Notice(`Glasscockpit: Handoff nicht weggemacht: ${e instanceof Error ? e.message : String(e)}`);
+      new Notice(this.uiTexts()["main.dismissFailed"](e instanceof Error ? e.message : String(e)));
       return false;
     }
   }
 
   /** Abend 19h: Sitzung mit Startnachricht starten; erst wenn sie läuft, den Handoff als aufgenommen markieren. */
-  private async takeUpHandoff(choice: SessionChoice, h: { path: string; prompt: string; repoMissing: boolean }): Promise<void> {
-    if (this.handoffsInFlight.has(h.path)) { new Notice("Glasscockpit: Handoff wird schon aufgenommen."); return; }
+  private async takeUpHandoff(choice: SessionChoice, h: NonNullable<SessionChoice["handoff"]>): Promise<void> {
+    if (this.handoffsInFlight.has(h.path)) { new Notice(this.uiTexts()["main.handoffAlreadyInFlight"]); return; }
     this.handoffsInFlight.add(h.path);
     try {
       const manager = this.manager;
-      const id = await this.createSession({ cwd: choice.cwd, baseName: choice.baseName, kind: "claude", prompt: h.prompt });
+      const template = this.store?.settings().handoffPrompt;
+      const prompt = template !== undefined && h.task !== undefined
+        ? fillHandoffPrompt(template, { datei: h.path, auftrag: h.task })
+        : h.prompt;
+      const id = await this.createSession({ cwd: choice.cwd, baseName: choice.baseName, kind: "claude", prompt });
       if (!id || !manager) return;
-      if (h.repoMissing) new Notice("Glasscockpit: Repo-Ordner aus dem HUB fehlt, Sitzung läuft im Vault.");
+      if (h.repoMissing) new Notice(this.uiTexts()["main.repoMissing"]);
       const started = await awaitRunning({
         onChange: (cb) => manager.onChange(cb), isRunning: () => manager.isRunning(id), timeoutMs: HANDOFF_START_TIMEOUT_MS,
         setTimer: (fn, ms) => window.setTimeout(fn, ms), clearTimer: (t) => window.clearTimeout(t as number),
       });
-      if (!started) { new Notice("Glasscockpit: Sitzung nicht gestartet, Handoff bleibt offen."); return; }
+      if (!started) { new Notice(this.uiTexts()["main.startFailed"]); return; }
       const file = this.app.vault.getFileByPath(h.path);
-      if (!file) { new Notice(`Glasscockpit: Handoff nicht gefunden: ${h.path}`); return; }
+      if (!file) { new Notice(this.uiTexts()["main.handoffMissing"](h.path)); return; }
       try {
-        await this.app.vault.process(file, (data) => { const m = markTakenUp(data, isoDay(new Date())); if (!m.ok) throw new Error(m.reason); return m.content; });
+        await this.app.vault.process(file, (data) => { const m = markTakenUp(data, isoDay(new Date()), this.uiTexts()); if (!m.ok) throw new Error(m.reason); return m.content; });
       } catch (e) {
-        new Notice(`Glasscockpit: Handoff nicht markiert: ${e instanceof Error ? e.message : String(e)}`);
+        new Notice(this.uiTexts()["main.markFailed"](e instanceof Error ? e.message : String(e)));
       }
     } finally {
       this.handoffsInFlight.delete(h.path);
@@ -841,7 +979,7 @@ export default class GlasscockpitPlugin extends Plugin {
     }
     const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_TERMINAL).find((l) => readSessionId(l.getViewState().state) === id);
     if (!leaf) {
-      new Notice("Kein Tab für diese Sitzung");
+      new Notice(this.uiTexts()["main.noTab"]);
       return;
     }
     void this.app.workspace.revealLeaf(leaf);
@@ -859,7 +997,7 @@ export default class GlasscockpitPlugin extends Plugin {
   private async openNote(path: string): Promise<void> {
     const file = this.app.vault.getFileByPath(path);
     if (!file) {
-      new Notice(`Notiz nicht gefunden: ${path}`);
+      new Notice(this.uiTexts()["main.noteMissing"](path));
       return;
     }
     await this.app.workspace.getLeaf("tab").openFile(file);
@@ -900,7 +1038,7 @@ export default class GlasscockpitPlugin extends Plugin {
       await this.openSession(id, group ?? this.newSessionTarget());
       group = this.leafOfSession(id) ?? group;
     }
-    new Notice(reopenNotice(ids.length, area !== null));
+    new Notice(reopenNotice(ids.length, area !== null, this.uiTexts()));
   }
 
   private terminalViews(): TerminalView[] {
@@ -916,11 +1054,11 @@ export default class GlasscockpitPlugin extends Plugin {
 
   /** Beenden: Views lösen und Hinweis schreiben, dann PTY weg. kill entfernt die Abonnenten, onExit käme nicht an. */
   private stopSession(id: string): void {
-    for (const view of this.viewsOf(id)) view.detach(stoppedLine());
+    for (const view of this.viewsOf(id)) view.detach(stoppedLine(this.uiTexts()));
     this.activity.forget(id);
     void this.manager?.kill(id);
     const record = this.store?.get(id);
-    if (record && record.kind !== "shell") this.settingsFiles?.remove(claudeIdOf(record));
+    if (record && isClaudeLike(record.kind)) this.settingsFiles?.remove(claudeIdOf(record));
   }
 
   /**
@@ -1005,7 +1143,7 @@ export default class GlasscockpitPlugin extends Plugin {
   }
 
   /** Neuer Eintrag im Store, dann ein Tab dazu. Die Cockpit-ID ist zugleich die Session-ID von Claude Code; null bei Abbruch. */
-  private async createSession(choice: { cwd: string; baseName: string; kind: SessionKind; agentName?: string; prompt?: string }): Promise<string | null> {
+  private async createSession(choice: { cwd: string; baseName: string; kind: SessionKind; agentName?: string; prompt?: string; commandName?: string; commandLine?: string }): Promise<string | null> {
     const store = this.store;
     if (!store) return null;
     const id = crypto.randomUUID();
@@ -1016,12 +1154,13 @@ export default class GlasscockpitPlugin extends Plugin {
       cwd: choice.cwd,
       createdAt: new Date().toISOString(),
       // Eigene Claude-ID im Eintrag; bei Neuanlage gleich der Cockpit-id.
-      claudeSessionId: id,
+      ...(isClaudeLike(choice.kind) ? { claudeSessionId: id } : {}),
+      ...(choice.kind === "command" ? { commandName: choice.commandName, commandLine: choice.commandLine } : {}),
       ...(choice.agentName ? { agentName: choice.agentName } : {}),
     };
-    const added = store.add(record);
+    const added = store.add(record, this.uiTexts());
     if (!added.ok) {
-      new Notice(`Glasscockpit: ${added.reason}`);
+      new Notice(this.uiTexts()["main.addFailed"](added.reason));
       return null;
     }
     this.pendingStart.set(record.id, { startKind: "new", fresh: false, ...(choice.prompt ? { prompt: choice.prompt } : {}) });
@@ -1030,6 +1169,7 @@ export default class GlasscockpitPlugin extends Plugin {
     await this.openSession(record.id, target);
     // active-leaf-change kommt, bevor die neue View ihre ID kennt.
     this.recent.touch(record.id);
+    this.feedRefresh?.();
     return record.id;
   }
 
@@ -1038,7 +1178,7 @@ export default class GlasscockpitPlugin extends Plugin {
     const store = this.store;
     const manager = this.manager;
     const launcher = this.launcher;
-    if (!store || !manager || !launcher) return { ok: false, message: "Glasscockpit ist nicht geladen" };
+    if (!store || !manager || !launcher) return { ok: false, message: this.uiTexts()["main.notLoaded"] };
     // Die Startart gilt für genau diesen Plan.
     const start = this.pendingStart.get(id) ?? { startKind: "restore" as StartKind, fresh: false };
     this.pendingStart.delete(id);
@@ -1051,19 +1191,19 @@ export default class GlasscockpitPlugin extends Plugin {
         cwd: this.vaultPath(),
         createdAt: new Date().toISOString(),
       };
-      store.add(record);
-      new Notice(`Sitzung ${id.slice(0, 8)} war unbekannt, starte claude im Vault`);
+      store.add(record, this.uiTexts());
+      new Notice(this.uiTexts()["main.unknownSession"](id.slice(0, 8)));
     }
     // Platz synchron reservieren, vor dem ersten await: sonst bestehen zwei gleichzeitige Starts dieselbe Prüfung.
     const max = store.settings().maxSessions;
     const running = manager.ids().filter((i) => manager.isRunning(i)).length;
     const reservation = this.slots.reserve(running, max);
     if (!reservation.ok) {
-      return { ok: false, message: `Höchstens ${max} laufende Sitzungen (Einstellung). Beende erst eine.` };
+      return { ok: false, message: this.uiTexts()["main.sessionLimit"](max) };
     }
     let plan: SpawnPlan;
     try {
-      plan = await launcher.plan(record, { ...start, resumeConversations: store.settings().resumeConversations, fullscreen: store.settings().fixedPrompt, smoothScroll: store.settings().smoothScroll, effort: store.settings().nextEffort, skipPermissions: store.settings().skipPermissions, windowsShell: store.settings().windowsShell, exclusion: await this.exclusionFor(store.settings()) });
+      plan = await launcher.plan(record, { ...start, resumeConversations: store.settings().resumeConversations, fullscreen: store.settings().fixedPrompt, smoothScroll: store.settings().smoothScroll, effort: store.settings().nextEffort, skipPermissions: store.settings().skipPermissions, codexSkipPermissions: store.settings().codexSkipPermissions, windowsShell: store.settings().windowsShell, exclusion: isClaudeLike(record.kind) ? await this.exclusionFor(store.settings()) : undefined });
     } catch (fehler) {
       reservation.release();
       throw fehler;
@@ -1093,6 +1233,17 @@ export default class GlasscockpitPlugin extends Plugin {
     return this.recent.current((id) => this.viewsOf(id).length > 0);
   }
 
+  private claudeControlsAvailable(): boolean {
+    const id = this.activeSessionId();
+    return !id || isClaudeLike(this.store?.get(id)?.kind);
+  }
+
+  private checkClaudeAction(checking: boolean, action: () => void): boolean {
+    if (!this.claudeControlsAvailable()) return false;
+    if (!checking) action();
+    return true;
+  }
+
   /** Prüft, ob blind gesendet werden darf. Gibt die Sitzungs-ID zurück, sonst Notice und null. */
   private sendTarget(): string | null {
     const manager = this.manager;
@@ -1106,16 +1257,16 @@ export default class GlasscockpitPlugin extends Plugin {
     });
     if (result === "ok") return id;
     if (result === "no-session") {
-      const notice = new Notice("Keine Terminal-Sitzung aktiv. ", 10000);
-      const button = notice.messageEl.createEl("button", { text: "Claude-Sitzung öffnen" });
+      const notice = new Notice(this.uiTexts()["main.noSessionAction"], 10000);
+      const button = notice.messageEl.createEl("button", { text: this.uiTexts()["main.openClaude"] });
       button.addEventListener("click", () => {
         notice.hide();
         void this.createSession({ cwd: this.vaultPath(), baseName: "claude", kind: "claude" });
       });
     } else if (result === "exited") {
-      new Notice(`Sitzung beendet: ${id ? (store.get(id)?.name ?? id.slice(0, 8)) : ""}`);
+      new Notice(this.uiTexts()["main.endedName"](id ? (store.get(id)?.name ?? id.slice(0, 8)) : ""));
     } else {
-      new Notice("Aktive Sitzung ist eine Shell");
+      new Notice(this.uiTexts()["main.activeNotClaude"]);
     }
     return null;
   }
@@ -1132,11 +1283,11 @@ export default class GlasscockpitPlugin extends Plugin {
         this.app.workspace.setActiveLeaf(leaf, { focus: true });
       }
     } else if (result === "off") {
-      new Notice("IDE-Brücke ist aus oder läuft nicht (Einstellung „IDE-Brücke für Claude-Sitzungen“)");
+      new Notice(this.uiTexts()["main.ideOff"]);
     } else if (result === "no-selection") {
-      new Notice("Keine Auswahl in einer Notiz");
+      new Notice(this.uiTexts()["main.noSelection"]);
     } else {
-      new Notice("Diese Claude-Sitzung ist nicht mit der IDE-Brücke verbunden (nur Sitzungen, die nach dem Einschalten gestartet wurden)");
+      new Notice(this.uiTexts()["main.ideDisconnected"]);
     }
   }
 
@@ -1155,10 +1306,11 @@ export default class GlasscockpitPlugin extends Plugin {
     const found = await this.discoverAll();
     const list = kind === "skill" ? found.skills : kind === "agent" ? found.agents : found.commands;
     if (list.length === 0) {
-      new Notice(`Keine ${kind === "skill" ? "Skills" : kind === "agent" ? "Agents" : "Commands"} gefunden`);
+      const t = this.uiTexts();
+      new Notice(t["main.noEntries"](t[`main.entry.${kind}`]));
       return;
     }
-    new LaunchModal(this.app, kind, list, (entry) => this.chooseEntry(kind, entry)).open();
+    new LaunchModal(this.app, kind, list, (entry) => this.chooseEntry(kind, entry), this.dialogLanguage).open();
   }
 
   /** Skills, Agents und Commands frisch von der Platte; Projekt = Ordner der aktiven Sitzung. */
@@ -1201,7 +1353,7 @@ export default class GlasscockpitPlugin extends Plugin {
     for (const step of steps) {
       const write = (): boolean => {
         if (!manager.isRunning(id)) {
-          new Notice("Sitzung beendet");
+          new Notice(this.uiTexts()["main.ended"]);
           return false;
         }
         manager.handle(id)?.write(step.data);
@@ -1226,9 +1378,9 @@ export default class GlasscockpitPlugin extends Plugin {
   private async exclusionFor(s: { claudeExclusion: boolean; claudeExclusionSandbox: boolean }): Promise<ExclusionPlan> {
     let plan: ExclusionPlan;
     try {
-      plan = await readExclusion(this.app.vault, this.vaultPath(), s, hostPlatform());
+      plan = await readExclusion(this.app.vault, this.vaultPath(), s, hostPlatform(), () => this.uiTexts());
     } catch (fehler) {
-      plan = { settings: {}, notice: `Ausschluss NICHT aktiv: ${fehler instanceof Error ? fehler.message : String(fehler)}.`, filters: [] };
+      plan = { settings: {}, notice: this.uiTexts()["main.exclusionFailed"](fehler instanceof Error ? fehler.message : String(fehler)), filters: [] };
     }
     this.exclusionFilters = plan.filters;
     return plan;
@@ -1237,10 +1389,10 @@ export default class GlasscockpitPlugin extends Plugin {
   private async copySessionId(id: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(id);
-      new Notice(`Session-ID kopiert: ${id}`);
+      new Notice(this.uiTexts()["main.idCopied"](id));
     } catch (fehler) {
       console.error("Glasscockpit: Zwischenablage nicht beschrieben", fehler);
-      new Notice(`Session-ID: ${id} (Zwischenablage nicht beschrieben)`, 15000);
+      new Notice(this.uiTexts()["main.idNotCopied"](id), 15000);
     }
   }
 
@@ -1288,13 +1440,13 @@ export default class GlasscockpitPlugin extends Plugin {
 
   /** Bericht über Claude-Start und leere Pane: in die Konsole, die Zwischenablage und als Hinweis. */
   private async showDiagnosis(): Promise<void> {
-    const launch = this.launcher ? formatLaunchInfo(await this.launcher.info()) : "Launcher fehlt.";
-    const text = `${launch}\n\n${formatDiagnosis(this.terminalViews().map((view) => view.diagnose()))}`;
+    const launch = this.launcher ? formatLaunchInfo(await this.launcher.info(), this.uiTexts()) : this.uiTexts()["main.missingLauncher"];
+    const text = `${launch}\n\n${formatDiagnosis(this.terminalViews().map((view) => view.diagnose()), this.uiTexts())}`;
     console.debug(`Glasscockpit, Diagnose:\n${text}`);
     let copied = "";
     try {
       await navigator.clipboard.writeText(text);
-      copied = "\n(in der Zwischenablage)";
+      copied = this.uiTexts()["main.clipboard"];
     } catch (fehler) {
       console.error("Glasscockpit: Zwischenablage nicht beschrieben", fehler);
     }

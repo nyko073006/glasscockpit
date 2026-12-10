@@ -49,10 +49,10 @@ const { TFile, MarkdownRenderer, notices, mocks } = vi.hoisted(() => {
   return { TFile, MarkdownRenderer, notices, mocks: { Notice, TFile, Component, ItemView, MarkdownRenderer } };
 });
 vi.mock("obsidian", () => mocks);
-vi.mock("../src/host/dashboard-layout-controller", () => ({ DashboardLayoutController: class {} }));
-vi.mock("../src/host/research-card", () => ({ ResearchCard: class {} }));
-vi.mock("../src/host/skills-card", () => ({ SkillsCard: class {} }));
-vi.mock("../src/host/usage-card", () => ({ UsageCard: class {} }));
+vi.mock("../src/host/dashboard-layout-controller", () => ({ DashboardLayoutController: class { start() {} destroy() {} } }));
+vi.mock("../src/host/research-card", () => ({ ResearchCard: class { start() {} stop() {} redraw() {} } }));
+vi.mock("../src/host/skills-card", () => ({ SkillsCard: class { start() {} stop() {} redraw() {} } }));
+vi.mock("../src/host/usage-card", () => ({ UsageCard: class { start() {} stop() {} redraw() {} } }));
 
 const { TasksCard } = await import("../src/host/tasks-card");
 const { DashboardView } = await import("../src/host/dashboard-view");
@@ -102,6 +102,7 @@ const all = (root: ParentNode, sel: string): HTMLElement[] => [...root.querySele
 function kartenDeps(settings: CockpitSettings): TasksCardDeps {
   const reminders = { state: new Observable({ kind: "off" }), isBusy: () => false, setCompleted: vi.fn(), refresh: vi.fn() } as unknown as RemindersController;
   return {
+    uiLanguage: () => "de",
     settings: () => settings,
     onSettingsChange: () => () => {},
     now: () => new Date(2026, 10, 11, 9, 0),
@@ -349,7 +350,7 @@ describe("Briefing: Wikilinks klickbar", () => {
       workspace: { openLinkText, requestSaveLayout },
     };
     const settings: CockpitSettings = { ...DEFAULT_SETTINGS, briefingsDir: DIR };
-    const deps = { settings: () => settings, send, actions: { openSettings: vi.fn() } } as unknown as DashboardDeps;
+    const deps = { uiLanguage: () => "de", settings: () => settings, send, actions: { openSettings: vi.fn() } } as unknown as DashboardDeps;
     const view = new DashboardView({ app } as never, deps);
     intern = view as unknown as typeof intern;
     card = doc.createElement("div");
@@ -416,9 +417,70 @@ describe("Briefing: Wikilinks klickbar", () => {
   });
 });
 
+describe("Sprachwechsel im offenen Dashboard", () => {
+  it("zeichnet Kopf, Pull-Status und den Einstellungsverweis ohne erneutes Öffnen", async () => {
+    const settings = { ...DEFAULT_SETTINGS, briefingsDir: "" };
+    let language: "de" | "en" = "de";
+    const listeners = new Set<(s: CockpitSettings) => void>();
+    const pull = { status: "unset", error: null, at: null };
+    const app = { vault: { on: vi.fn() }, workspace: {} };
+    const leaf = { app, updateHeader: vi.fn() };
+    const feedListeners = new Set<() => void>();
+    let claudeControls = true;
+    const deps = {
+      uiLanguage: () => language,
+      settings: () => settings,
+      onSettingsChange: (cb: (s: CockpitSettings) => void) => { listeners.add(cb); return () => listeners.delete(cb); },
+      onTodayChange: () => () => {},
+      pull: { state: { subscribe: () => () => {}, snapshot: () => pull }, dashboardOpened: vi.fn(), dashboardClosed: vi.fn() },
+      reminders: { dashboardOpened: vi.fn(), dashboardClosed: vi.fn() },
+      actions: { openSettings: vi.fn() },
+      feedOpened: vi.fn(),
+      feed: () => ({ claudeControls }),
+      onFeedChange: (cb: () => void) => { feedListeners.add(cb); return () => feedListeners.delete(cb); },
+    } as unknown as DashboardDeps;
+    const root = doc.createElement("div");
+    const view = new DashboardView(leaf as never, deps);
+    Object.assign(view, { contentEl: root, leaf, register: vi.fn(), registerEvent: vi.fn() });
+    const proto = win.HTMLElement.prototype as unknown as Record<string, unknown>;
+    proto.addClass = function (this: HTMLElement, name: string) { this.classList.add(name); };
+    proto.setText = function (this: HTMLElement, value: string) { this.textContent = value; };
+    proto.toggleClass = function (this: HTMLElement, name: string, value: boolean) { this.classList.toggle(name, value); };
+    const start = vi.spyOn(TasksCard.prototype, "start").mockImplementation(() => {});
+    const redraw = vi.spyOn(TasksCard.prototype, "redraw").mockImplementation(() => {});
+    try {
+      await view.onOpen();
+      expect(root.textContent).toContain("Einstellungen öffnen");
+      claudeControls = false;
+      for (const cb of feedListeners) cb();
+      expect(root.querySelectorAll(".cockpit-card[hidden]")).toHaveLength(1);
+      claudeControls = true;
+      for (const cb of feedListeners) cb();
+      expect(root.querySelectorAll(".cockpit-card[hidden]")).toHaveLength(0);
+      for (const [sprache, titel, pullStatus, knopf] of [
+        ["en", "Cockpit dashboard", 'not configured: "Briefing folder" setting', "Open settings"],
+        ["de", "Cockpit-Dashboard", "nicht eingerichtet: Einstellung „Briefing-Ordner“", "Einstellungen öffnen"],
+      ] as const) {
+        language = sprache;
+        for (const cb of listeners) cb(settings);
+        expect(view.getDisplayText()).toBe(titel);
+        expect(root.querySelector(".cockpit-dashboard-title")?.textContent).toBe(titel);
+        expect(root.querySelector(".cockpit-pull-status")?.textContent).toBe(pullStatus);
+        expect(root.querySelector(".cockpit-unset-hint button")?.textContent).toBe(knopf);
+      }
+      expect(redraw).toHaveBeenCalledTimes(2);
+      expect(leaf.updateHeader).toHaveBeenCalledTimes(2);
+    } finally {
+      start.mockRestore();
+      redraw.mockRestore();
+      await view.onClose();
+    }
+  });
+});
+
 describe("Dashboard: Karte „Heute“ im View-State und im Instrument (Abend 44)", () => {
   const today: TodayView = {
-    open: [{ kind: "source", text: "Briefing" }, { kind: "briefing", key: "a", text: "Punkt [[Ziel|Alias]]", done: false, locked: false }],
+    open: [{ kind: "source", source: "briefing" }, { kind: "briefing", key: "a", text: "Punkt [[Ziel|Alias]]", done: false, locked: false }],
     done: [{ kind: "task", line: 3, text: "Fertig", done: true, depth: 0 }, { kind: "task", line: 4, text: "Auch fertig", done: true, depth: 0 }],
     doneCount: 0,
     total: 1,
@@ -498,7 +560,7 @@ describe("Dashboard: Öffnen und Schließen beim Erinnerungen-Controller paarig 
 
   beforeEach(() => {
     reminders = { dashboardOpened: vi.fn(), dashboardClosed: vi.fn() };
-    const deps = { settings: () => DEFAULT_SETTINGS, pull: { dashboardClosed: vi.fn() }, reminders } as unknown as DashboardDeps;
+    const deps = { uiLanguage: () => "de", settings: () => DEFAULT_SETTINGS, pull: { dashboardClosed: vi.fn() }, reminders } as unknown as DashboardDeps;
     view = new DashboardView({ app: { workspace: {} } } as never, deps);
     intern = view as unknown as typeof intern;
   });

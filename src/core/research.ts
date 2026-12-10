@@ -5,6 +5,10 @@
  * Zeitstempel überall in Millisekunden (Date.now()). Das Feld `pushed_at` ist laut GitHub-Doku der letzte Commit-Push.
  */
 
+import { texts, type Language } from "./i18n";
+import { de } from "./texts/de";
+import type { Texts } from "./texts/en";
+
 export type ResearchSort = "stars" | "updated";
 export interface ResearchSearch { query: string; sort: ResearchSort; count: number }
 export interface SearchParse { searches: ResearchSearch[]; errors: Array<{ line: number; reason: string }> }
@@ -40,7 +44,7 @@ const isCount = (v: unknown): v is number => typeof v === "number" && Number.isI
 const isId = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
 
 /** Eine Suche je Zeile: `<anfrage> | <sort> | <anzahl>`. Fehler einer Zeile blockieren die anderen nicht. */
-export function parseSearches(text: string): SearchParse {
+export function parseSearches(text: string, t: Texts = de): SearchParse {
   const searches: ResearchSearch[] = [];
   const errors: Array<{ line: number; reason: string }> = [];
   text.split(/\r?\n/).forEach((raw, i) => {
@@ -48,12 +52,12 @@ export function parseSearches(text: string): SearchParse {
     const line = i + 1;
     const fail = (reason: string) => errors.push({ line, reason });
     const parts = raw.split("|").map((p) => p.trim());
-    if (parts.length !== 3) return fail("erwartet: anfrage | sort | anzahl");
+    if (parts.length !== 3) return fail(t["research.syntax"]);
     const [query, sort, count] = parts;
-    if (query === "") return fail("Anfrage ist leer");
-    if (!isSort(sort)) return fail("Sortierung muss stars oder updated sein");
+    if (query === "") return fail(t["research.emptyQuery"]);
+    if (!isSort(sort)) return fail(t["research.badSort"]);
     const n = /^\d+$/.test(count) ? Number(count) : NaN;
-    if (!isCount(n)) return fail(`Anzahl muss eine ganze Zahl von ${MIN_COUNT} bis ${MAX_COUNT} sein`);
+    if (!isCount(n)) return fail(t["research.badCount"](MIN_COUNT, MAX_COUNT));
     searches.push({ query, sort, count: n });
   });
   return { searches, errors };
@@ -113,11 +117,11 @@ export function describeFailure(status: number, headers: Record<string, string>,
     const reset = Number(header(headers, "x-ratelimit-reset"));
     if (header(headers, "x-ratelimit-remaining") === "0" && header(headers, "x-ratelimit-reset") !== undefined
       && Number.isFinite(reset)) {
-      return `GitHub-Limit erreicht, wieder ab ${clock(reset * 1000)}`;
+      return de["research.limited"](clock(reset * 1000));
     }
     const retryRaw = header(headers, "retry-after");
     const retry = retryRaw === undefined || retryRaw.trim() === "" ? NaN : Number(retryRaw);
-    if (Number.isFinite(retry)) return `GitHub-Limit erreicht, wieder ab ${clock(nowMs + retry * 1000)}`;
+    if (Number.isFinite(retry)) return de["research.limited"](clock(nowMs + retry * 1000));
   }
   let message: string | null = null;
   try {
@@ -126,9 +130,36 @@ export function describeFailure(status: number, headers: Record<string, string>,
   } catch {
     // kein JSON: erste Zeile des Textes
   }
-  if (status === 422) return message === null ? "Suche ungültig" : `Suche ungültig: ${message}`;
+  if (status === 422) return message === null ? de["research.invalid"] : de["research.invalidDetail"](message);
   const first = message ?? text.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== "") ?? "";
   return first === "" ? `HTTP ${status}` : `HTTP ${status}: ${first.slice(0, MAX_LINE)}`;
+}
+
+/**
+ * Die Fehlertexte im Cache gehören zum bisherigen Dateiformat. Nur die vom Plugin erzeugten
+ * Meldungen übersetzen. Der Detailtext von GitHub oder dem Betriebssystem bleibt unverändert.
+ */
+export function researchErrorText(error: string, language: Language): string {
+  if (language === "de") return error;
+  const t = texts(language);
+  if (error === de["research.noResponse"]) return t["research.noResponse"];
+  if (error === de["research.invalid"]) return t["research.invalid"];
+  for (const key of ["research.invalidDetail", "research.network"] as const) {
+    const prefix = de[key]("");
+    if (error.startsWith(prefix)) return t[key](error.slice(prefix.length));
+  }
+  const timePrefix = de["research.limited"]("");
+  if (error.startsWith(timePrefix)) {
+    const clockText = error.slice(timePrefix.length);
+    const match = /^(\d{2}):(\d{2})$/.exec(clockText);
+    if (match) {
+      const time = new Date(2000, 0, 1, Number(match[1]), Number(match[2]));
+      return t["research.limited"](time.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" }));
+    }
+  }
+  const seconds = Number(error.match(/\d+/)?.[0]);
+  if (Number.isFinite(seconds) && error === de["research.timeout"](seconds)) return t["research.timeout"](seconds);
+  return error;
 }
 
 export function emptyResearchCache(): ResearchCache {

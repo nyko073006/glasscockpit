@@ -1,6 +1,6 @@
 import { SEND_ENTER_DELAY_MS } from "./constants";
 import { preparePaste } from "./paste";
-import type { SessionKind } from "./session-model";
+import { isClaudeLike, type SessionKind } from "./session-model";
 
 export interface SendStep {
   data: string;
@@ -31,6 +31,6 @@ export function buildInsert(text: string): SendStep[] {
 export function checkTarget(t: { sessionId: string | null; kind: SessionKind | null; running: boolean }): TargetCheck {
   if (t.sessionId === null) return "no-session";
   if (!t.running) return "exited";
-  if (t.kind !== "claude" && t.kind !== "agent") return "not-claude";
+  if (!isClaudeLike(t.kind)) return "not-claude";
   return "ok";
 }

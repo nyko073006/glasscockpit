@@ -6,6 +6,10 @@ import { DEFAULT_BANNER_SECONDS } from "../src/core/constants";
 import { DEFAULT_SETTINGS, parseSettings, validateSetting } from "../src/core/settings";
 import { electronRemote } from "../src/host/electron";
 import { ROOT } from "./helpers/files";
+import { texts, type Reason } from "../src/core/i18n";
+import { settingsTabSource } from "./helpers/settings-source";
+
+const grund = (r: Reason | null) => r?.(texts("de")) ?? null;
 
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 
@@ -90,11 +94,11 @@ describe("Einstellung bannerSeconds", () => {
     expect(DEFAULT_BANNER_SECONDS).toBe(6);
     expect(DEFAULT_SETTINGS.bannerSeconds).toBe(6);
     expect(parseSettings(undefined).settings.bannerSeconds).toBe(6);
-    expect(validateSetting("bannerSeconds", 1)).toBeNull();
-    expect(validateSetting("bannerSeconds", 60)).toBeNull();
-    expect(validateSetting("bannerSeconds", 0)).toBe("ganze Zahl von 1 bis 60");
-    expect(validateSetting("bannerSeconds", 61)).toBe("ganze Zahl von 1 bis 60");
-    expect(validateSetting("bannerSeconds", 2.5)).not.toBeNull();
+    expect(grund(validateSetting("bannerSeconds", 1))).toBeNull();
+    expect(grund(validateSetting("bannerSeconds", 60))).toBeNull();
+    expect(grund(validateSetting("bannerSeconds", 0))).toBe("ganze Zahl von 1 bis 60");
+    expect(grund(validateSetting("bannerSeconds", 61))).toBe("ganze Zahl von 1 bis 60");
+    expect(grund(validateSetting("bannerSeconds", 2.5))).not.toBeNull();
   });
   it("beim Laden geklemmt, Unfug meldet invalid", () => {
     expect(parseSettings({ bannerSeconds: 999 }).settings.bannerSeconds).toBe(60);
@@ -116,8 +120,8 @@ describe("Verdrahtung", () => {
     expect(electronRemote()).toBeNull();
   });
   it("die View übergibt Sitzungs-ID und die Einstellung, die Einstellungsseite hat das Feld, main schließt beim Entladen", () => {
-    expect(read("src/host/terminal-view.ts")).toMatch(/showBanner\(this\.contentEl\.win, id, "Glasscockpit", bannerText\(name, signal\), \(\) => this\.bringToFront\(\), s\.bannerSeconds\)/);
-    expect(read("src/host/settings-tab.ts")).toMatch(/numberField\("bannerSeconds", "Banner ausblenden nach \(Sekunden\)"/);
+    expect(read("src/host/terminal-view.ts")).toMatch(/showBanner\(this\.contentEl\.win, id, "Glasscockpit", bannerText\(name, signal, this\.t\), \(\) => this\.bringToFront\(\), s\.bannerSeconds\)/);
+    expect(settingsTabSource()).toMatch(/numberField\("bannerSeconds", "Banner ausblenden nach \(Sekunden\)"/);
     expect(read("src/main.ts")).toMatch(/onunload\(\): void \{[^}]*closeAllBanners\(\);/s);
   });
   it("attention-alert nimmt den Hauptprozess zuerst und hat die Web-Notification nur als Rückfall", () => {

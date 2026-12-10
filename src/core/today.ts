@@ -8,7 +8,7 @@ import { isUnset } from "./unset";
 import { LIST_PREFIX, bare, type TaskRow } from "./tasks";
 
 export type TodayRow =
-  | { kind: "source"; text: string }
+  | { kind: "source"; source: "briefing" | "reminders" }
   | { kind: "heading"; text: string; level: number }
   | { kind: "briefing"; key: string; text: string; done: boolean; locked: boolean }
   | { kind: "reminder"; id: string; text: string; done: boolean; since: string | null }
@@ -151,10 +151,10 @@ export function todayView(i: TodayInput): TodayView {
     else if (briefingDone.has(p.key)) done.push({ kind: "briefing", key: p.key, text: p.text, done: true, locked: false });
     else briefingOpen.push({ kind: "briefing", key: p.key, text: p.text, done: false, locked: false });
   }
-  if (briefingOpen.length > 0) open.push({ kind: "source", text: "Briefing" }, ...briefingOpen);
+  if (briefingOpen.length > 0) open.push({ kind: "source", source: "briefing" }, ...briefingOpen);
 
   if (i.reminders.length > 0) {
-    open.push({ kind: "source", text: "Erinnerungen" });
+    open.push({ kind: "source", source: "reminders" });
     for (const r of i.reminders) open.push({ kind: "reminder", id: r.id, text: r.name, done: false, since: r.since });
   }
   const dueIds = new Set(i.reminders.map((r) => r.id));

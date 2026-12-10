@@ -65,8 +65,8 @@ export function withPathDirs(env: EnvLike, dirs: readonly string[], platform: Pl
  * Dateien, die in dir für das Programm name in Frage kommen, in Suchreihenfolge. Windows: .exe (direkt startbar)
  * vor .cmd (npm-Shim); weitere Endungen aus PATHEXT kann der Start nicht. Mac: der Name selbst, Schrägstrich am Ende des Ordners zählt nicht.
  */
-export function programCandidates(platform: Platform, dir: string, name: string): string[] {
-  if (platform === "win32") return [joinPath(platform, dir, `${name}.exe`), joinPath(platform, dir, `${name}.cmd`)];
+export function programCandidates(platform: Platform, dir: string, name: string, includeScripts = false): string[] {
+  if (platform === "win32") return (includeScripts ? [".exe", ".cmd", ".bat", ".ps1"] : [".exe", ".cmd"]).map((extension) => joinPath(platform, dir, name + extension));
   return [`${dir.replace(/\/+$/, "")}/${name}`];
 }
 

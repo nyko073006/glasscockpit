@@ -158,6 +158,11 @@ describe("Agents", () => {
 });
 
 describe("Commands", () => {
+  it("liefert für die fest mitgelieferte Hilfe deutsche Texte und behält beschriebene Nutzerbefehle", async () => {
+    const r = await run({ files: { [`${H}/.claude/commands/clear.md`]: md("description: Mein eigener Text") } });
+    expect(r.commands.find(c => c.name === "help")?.description).toBe("Hilfe und verfügbare Befehle anzeigen.");
+    expect(r.commands.find(c => c.name === "clear")).toMatchObject({ description: "Mein eigener Text", source: "user" });
+  });
   it("eingebaute sind dabei, source builtin", async () => {
     const r = await run({});
     expect(r.commands).toHaveLength(BUILTIN_COMMANDS.length);

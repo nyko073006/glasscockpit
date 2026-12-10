@@ -276,7 +276,7 @@ describe("readOldFile (echte Dateien)", () => {
     const f = join(dir, "gross.bin");
     writeFileSync(f, "");
     truncateSync(f, MAX_OLD_FILE_BYTES + 1);
-    await expect(readOldFile(f)).rejects.toThrow(/zu groß/);
+    await expect(readOldFile(f)).rejects.toThrow("Datei ist zu groß für die Diff-Ansicht (9 MB, Grenze 8 MB)");
   });
   it("genau an der Grenze wird gelesen", async () => {
     const f = join(dir, "grenze.txt");

@@ -201,10 +201,10 @@ describe("Plattform an den Aufrufen im Host", () => {
     expect(load[0][3]).toBe("hostPlatform()");
     expect(choices[0][6]).toBe("hostPlatform()");
   });
-  it("headerTitle in terminal-view.ts: hostPlatform() als fünftes Argument", () => {
-    const calls = callArgs(readSrc("src/host/terminal-view.ts"), "headerTitle");
+  it("shortPath in terminal-view.ts: hostPlatform() als drittes Argument", () => {
+    const calls = callArgs(readSrc("src/host/terminal-view.ts"), "shortPath");
     expect(calls).toHaveLength(1);
-    expect(calls[0][4]).toBe("hostPlatform()");
+    expect(calls[0][2]).toBe("hostPlatform()");
   });
   it("shortPath im Datei-Viewer: hostPlatform() als drittes Argument", () => {
     const calls = callArgs(readSrc("src/host/file-viewer-modal.ts"), "shortPath");
@@ -332,5 +332,19 @@ describe("Plattform im Host ist Pflicht (Abend 43)", () => {
     expect(z.join("\n")).toContain('const u = "http://x"; d();');
     expect(z.join("\n")).toContain("b();");
     expect(z).toHaveLength(5);
+  });
+});
+
+describe("Sitzungsarten als Positivliste", () => {
+  const shellComparison = /(?:[!=]==?\s*["']shell["']|["']shell["']\s*[!=]==?)/;
+
+  it("findet negative und positive Shell-Vergleiche in beiden Reihenfolgen", () => {
+    expect(shellComparison.test('record.kind !== "shell"')).toBe(true);
+    expect(shellComparison.test("'shell' === kind")).toBe(true);
+    expect(shellComparison.test('case "shell":')).toBe(false);
+  });
+
+  it("verwendet keinen Shell-Vergleich als Weiche", () => {
+    expect(src().filter((file) => shellComparison.test(codeLines(file).join("\n"))).map(relativeToRoot)).toEqual([]);
   });
 });

@@ -1,4 +1,5 @@
-import { BUILTIN_COMMANDS } from "./builtin-commands";
+import { texts } from "./i18n";
+import { BUILTIN_COMMANDS, type BuiltinDescription } from "./builtin-commands";
 import { type YamlParse, readFrontmatter } from "./frontmatter";
 
 /** Dateizugriff für die Suche. Der Host liefert node:fs, Tests ein Dateisystem im Speicher. */
@@ -20,6 +21,7 @@ export interface LaunchEntry {
   name: string;
   description: string;
   source: LaunchSource;
+  descriptionKey?: BuiltinDescription;
   path?: string;
 }
 
@@ -246,10 +248,11 @@ export async function discover(
     ...pluginAgents,
   ]);
 
-  const builtin: LaunchEntry[] = BUILTIN_COMMANDS.map(([name, description]) => ({
+  const builtin: LaunchEntry[] = BUILTIN_COMMANDS.map(([name, descriptionKey]) => ({
     kind: "command",
     name,
-    description: oneLine(description),
+    descriptionKey,
+    description: texts("de")[descriptionKey],
     source: "builtin",
   }));
   const commands = dedupe([

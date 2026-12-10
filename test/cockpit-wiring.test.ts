@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROOT, listFilesRecursive, relativeToRoot } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 // Auch Zugriff über Klammern (globalThis["setInterval"]) zählt als Takt.
@@ -35,9 +36,9 @@ describe("Cockpit-Ansicht: eine Quelle, kein zweiter Lader", () => {
     expect(filesWith(/\brequestUrl\b/)).toEqual(["src/host/native-download-fetch.ts", "src/host/research-fetch.ts", "src/host/telegram-send.ts"]);
   });
 
-  it("kein neuer Takt: setInterval nur dort, wo es schon vor Abend 15 stand", () => {
+  it("der Codex-Signalleser ergänzt die bestehenden Timer, das Cockpit bleibt timerfrei", () => {
     expect(filesWith(INTERVAL)).toEqual(["src/host/research-card.ts", "src/host/terminal-view.ts", "src/main.ts"]);
-    expect(count(new RegExp(INTERVAL.source, "g"))).toBe(4);
+    expect(count(new RegExp(INTERVAL.source, "g"))).toBe(5);
     expect('globalThis["setInterval"](f, 1)').toMatch(INTERVAL);
   });
 
@@ -138,7 +139,7 @@ describe("Cockpit-Ansicht: ohne Tastenfeld, Command bleiben in der Befehlspalett
     expect(main).not.toMatch(/runCommand|AppWithCommands/);
   });
   it("Command open-cockpit-split „Cockpit-Ansicht öffnen“ ist registriert", () => {
-    expect(main).toMatch(/id: "open-cockpit-split",\s*name: "Cockpit-Ansicht öffnen"/);
+    expect(main).toMatch(/id: "open-cockpit-split",\s*name: commandTexts\["command\.open-cockpit-split"\]/);
   });
   it("die Entscheidung kommt aus planCockpitSplit, Ziel der Sitzung kommt aus RecentSessions (sessionCandidates)", () => {
     expect(main).toMatch(/planCockpitSplit\(/);
@@ -173,7 +174,7 @@ describe("Cockpit-Ansicht: Schalter und Optik", () => {
     expect(dash).toMatch(/this\.layoutCtl\?\.destroy\(\)/);
   });
   it("die Einstellung „Dashboard-Ansicht“ steht im Abschnitt „Dashboard“ der Seite", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const dashboard = tab.indexOf('this.group("Dashboard", [');
     const research = tab.indexOf('this.group("Research", [');
     const field = tab.search(/this\.choiceField\(\s*"dashboardLayout"/);
@@ -182,7 +183,7 @@ describe("Cockpit-Ansicht: Schalter und Optik", () => {
     expect(tab).toMatch(/Dashboard-Ansicht/);
   });
   it("die Einstellung „Cockpit-Ausschnitt“ (zugeschnitten | voll) steht im Abschnitt „Dashboard“ gleich hinter der Dashboard-Ansicht", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const layout = tab.search(/this\.choiceField\(\s*"dashboardLayout"/);
     const crop = tab.search(/this\.choiceField\(\s*"cockpitCrop"/);
     const next = tab.indexOf("this.textField(\"briefingsDir\"");
@@ -191,7 +192,7 @@ describe("Cockpit-Ansicht: Schalter und Optik", () => {
     const block = tab.slice(crop, next);
     expect(block).toMatch(/"Cockpit-Ausschnitt"/);
     expect(block).toMatch(/\{\s*crop:\s*"zugeschnitten",\s*full:\s*"voll"\s*\}/);
-    expect(tab).toMatch(/type ChoiceKey = "dashboardLayout" \| "nextEffort" \| "cockpitCrop" \| "newSessionOrder";/);
+    expect(tab).toMatch(/type ChoiceKey = "defaultProgram" \| "language" \| "dashboardLayout" \| "nextEffort" \| "cockpitCrop" \| "newSessionOrder";/);
   });
   it("Neue Sitzung nach zuletzt benutzt (Nachtrag 40a): main übergibt lastUsed je Dialog, der Dialog reicht es als fünftes Argument an sessionChoices", () => {
     const main = read("src/main.ts");
@@ -246,5 +247,14 @@ describe("Cockpit-Ansicht: Schalter und Optik", () => {
     expect(css).toMatch(/\.cockpit-window \{[^}]*min\(100cqw,\s*calc\(100cqh \* var\(--cockpit-view-aspect/);
     expect(css).toMatch(/\.cockpit-window \{[^}]*overflow:\s*hidden/);
     expect(css).toMatch(/\.cockpit-stage \{[^}]*position:\s*absolute/);
+  });
+});
+
+
+describe("Sprache: Verkabelung im Plugin", () => {
+  it("uiLanguage liest die gespeicherte Sprache frisch und verwendet auto nur als Rückfall", () => {
+    const methode = /uiLanguage\(\): Language \{([\s\S]*?)\n  \}/.exec(read("src/main.ts"))?.[1] ?? "";
+    expect(methode).toContain('this.store?.language() ?? resolveLanguage("auto", obsidianLanguage())');
+    expect(read("src/core/session-store.ts")).toContain("resolveLanguage(this.current.language, this.hostLanguage())");
   });
 });

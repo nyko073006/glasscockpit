@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_FILE_VIEWER_MD_COMMANDS } from "../src/core/constants";
 import { DEFAULT_SETTINGS, parseSettings, validateSetting } from "../src/core/settings";
+import { texts, type Reason } from "../src/core/i18n";
+
+const grund = (r: Reason | null) => r?.(texts("de")) ?? null;
 
 // Nachtrag 43b, Task 2: Einstellungen für die Markdown-Farben im Datei-Viewer.
 const FARBEN = ["fileViewerMdText", "fileViewerMdCode", "fileViewerMdCommand", "fileViewerMdHeading", "fileViewerMdLink", "fileViewerMdMarker", "fileViewerMdFrontmatter"] as const;
@@ -18,11 +21,11 @@ describe("Markdown-Farben: Einstellungen", () => {
   for (const key of FARBEN) {
     describe(key, () => {
       it.each(["", "#ff6b6b", "#FF6B6B"])("nimmt %j", (v) => {
-        expect(validateSetting(key, v)).toBeNull();
+        expect(grund(validateSetting(key, v))).toBeNull();
         expect(parseSettings({ [key]: v }).settings[key]).toBe(v);
       });
       it.each(["red", "#fff", "ff6b6b", "#ff6b6bb", 5, null])("lehnt %j ab", (v) => {
-        expect(validateSetting(key, v)).toBe("leer oder Farbe wie #ff6b6b");
+        expect(grund(validateSetting(key, v))).toBe("leer oder Farbe wie #ff6b6b");
         const r = parseSettings({ [key]: v });
         expect([...r.invalid]).toEqual([key]);
         expect(r.settings[key]).toBe("");
@@ -38,8 +41,8 @@ describe("Markdown-Farben: Einstellungen", () => {
   });
 
   it("fileViewerMdCommands nimmt jeden Text (auch leer), keine Zahl", () => {
-    expect(validateSetting("fileViewerMdCommands", "")).toBeNull();
-    expect(validateSetting("fileViewerMdCommands", "npm  git")).toBeNull();
-    expect(validateSetting("fileViewerMdCommands", 3)).not.toBeNull();
+    expect(grund(validateSetting("fileViewerMdCommands", ""))).toBeNull();
+    expect(grund(validateSetting("fileViewerMdCommands", "npm  git"))).toBeNull();
+    expect(grund(validateSetting("fileViewerMdCommands", 3))).not.toBeNull();
   });
 });

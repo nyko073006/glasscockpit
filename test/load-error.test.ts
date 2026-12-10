@@ -1,3 +1,4 @@
+import { en } from "../src/core/texts/en";
 import { describe, expect, it } from "vitest";
 import { classifyLoadError } from "../src/core/load-error";
 import { windowsBuildProblem } from "../src/core/shell";
@@ -143,4 +144,10 @@ describe("03.12.2026: posix_spawnp schlägt oft nur kurz fehl", () => {
     expect(neu).toBeGreaterThan(m.indexOf("Hinweis:"));
     expect(neu).toBeLessThan(m.indexOf("chmod 755"));
   });
+});
+
+it("nennt im englischen Ladehinweis den tatsächlichen Knopfnamen und den Originalfehler", () => {
+  const message = classifyLoadError(ECHT.fehltModul, "darwin", { ...en, "settings.native.button": "TEST_BUTTON" }).message;
+  expect(message).toContain("TEST_BUTTON");
+  expect(message).toContain(ECHT.fehltModul);
 });

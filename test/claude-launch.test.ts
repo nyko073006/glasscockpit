@@ -1,3 +1,4 @@
+import { texts, type Language } from "../src/core/i18n";
 import { describe, expect, it } from "vitest";
 import { Launcher } from "../src/host/launcher";
 import {
@@ -317,5 +318,39 @@ describe("Launcher unter Windows (Abend 41)", () => {
     const info = await launcher.info();
     expect(info).toMatchObject({ origin: "fest", reason: null, binary: null });
     expect(gemeldet).toBe(0);
+  });
+});
+
+it("übersetzt den gespeicherten Grund der Login-Shell bei jeder Diagnose neu", async () => {
+  let language: Language = "de";
+  const notices: string[] = [];
+  const launcher = new Launcher((message) => notices.push(message), undefined, undefined, {
+    platform: "darwin",
+    // Node beendet sich mit den Shell-Optionen ohne PATH-Marker, ohne ein Nutzerprofil zu lesen.
+    env: () => ({ SHELL: process.execPath }),
+    exists: () => false,
+    texts: () => texts(language),
+  });
+  expect((await launcher.info()).reason).toBe("keine Marker in der Ausgabe");
+  language = "en";
+  expect((await launcher.info()).reason).toBe("no markers in the output");
+  expect(notices).toEqual(["keine Marker in der Ausgabe"]);
+});
+
+describe("Programmsuche für eigene Befehle", () => {
+  it("prüft einen absoluten Pfad direkt, auch bei leerem Login-PATH", () => {
+    const path = "/some dir/demo";
+    expect(findBinary(path, [], (p) => p === path)).toBe(path);
+    expect(findBinary(path, ["/bin"], () => false)).toBeNull();
+  });
+
+  it("findet .bat und .ps1 unter Windows und probiert .exe und .cmd zuerst", () => {
+    const dir = String.raw`C:\tools`;
+    const batch = String.raw`C:\tools\demo.bat`;
+    const powershell = String.raw`C:\tools\demo.ps1`;
+    const shim = String.raw`C:\tools\demo.cmd`;
+    expect(findBinary("demo", [dir], (p) => [batch, powershell, shim].includes(p), "win32", true)).toBe(shim);
+    expect(findBinary("demo", [dir], (p) => [batch, powershell].includes(p), "win32", true)).toBe(batch);
+    expect(findBinary("demo.ps1", [dir], (p) => p === powershell, "win32", true)).toBe(powershell);
   });
 });

@@ -1,7 +1,8 @@
+import { texts } from "../src/core/i18n";
 import { describe, expect, it } from "vitest";
 import { type CockpitFeed } from "../src/core/cockpit-feed";
 import { fieldValues } from "../src/core/cockpit-panels";
-import { NO_SESSION_CHECK, type HandoffCheck } from "../src/core/handoff-check";
+import { noSessionCheck, type HandoffCheck } from "../src/core/handoff-check";
 import type { RadarInput } from "../src/core/session-radar";
 
 // Werte der neuen Flächen (Abend 18, Darstellung), reine Logik.
@@ -21,6 +22,12 @@ const file = (tokens: number) => ({ sessionId: "s", contextTokens: tokens, usedP
 const active = (tokens: number) => ({ id: "a", name: "Haupt", file: file(tokens) });
 
 describe("fieldValues: Sitzungsradar", () => {
+  it("zeigt englische Werte, Zähler und Zeitangaben bei unveränderten Sitzungsnamen", () => {
+    const v = fieldValues(feed({ active: active(12345), sessions: [sess({ id: "1", name: "Übergabe", signal: "question", signalAt: NOW - 3 * 60_000 })] }), settings, NOW, "en");
+    expect(v.radar.sessions[0]).toMatchObject({ name: "Übergabe", lampText: "waiting for you", ageText: "3 min ago" });
+    expect(v.gaugeLeft.tooltip).toBe("Context: 12,345 tokens (Haupt)");
+    expect(v.handoff.tooltip).toBe("Handoff: no active session");
+  });
   it("Lampen, Reihenfolge, gekürzter Name und „+n“ ab sechs Sitzungen", () => {
     const sessions = [
       sess({ id: "1", name: "alpha", signal: "busy", signalAt: NOW }),
@@ -247,7 +254,7 @@ describe("Feld Neue Sitzung (Abend 19h)", () => {
 describe("fieldValues: Übergabe (43j)", () => {
   const rot: HandoffCheck = { tone: "red", gaps: ["Git: ungespeicherte Änderungen"], lines: ["Handoff: ok", "Git: ungespeicherte Änderungen"], tooltip: "Übergabe: nicht bereit" };
   it("ohne Check (null) der Wert „keine aktive Sitzung“", () => {
-    expect(fieldValues(feed({ handoffCheck: null }), settings, NOW).handoff).toBe(NO_SESSION_CHECK);
+    expect(fieldValues(feed({ handoffCheck: null }), settings, NOW).handoff).toEqual(noSessionCheck(texts("de")));
   });
   it("mit rotem Check derselbe Wert unverändert", () => {
     expect(fieldValues(feed({ handoffCheck: rot }), settings, NOW).handoff).toBe(rot);

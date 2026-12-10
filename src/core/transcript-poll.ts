@@ -1,6 +1,8 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 // Entscheidungen rund ums Transkript-Polling und die Codeblock-Leiste. Reine Logik, Dateizugriff liegt in src/host.
 
-import { CODE_LABEL_MAX, CODE_TOOLTIP_LINES, CODE_TOOLTIP_LINE_LEN, HANDOFF_BUTTON_LABEL } from "./constants";
+import { CODE_LABEL_MAX, CODE_TOOLTIP_LINES, CODE_TOOLTIP_LINE_LEN } from "./constants";
 import { type CodeBlock, codeBlockLabel } from "./transcript-code";
 
 export interface FileStamp {
@@ -50,13 +52,13 @@ export interface BarItem {
  * Antwort. Ein Block mit genau dem Text des Handoffs bekommt keinen eigenen Knopf, der feste kopiert denselben Text.
  * Die Akzentfarbe (last) gehört dem Knopf, der für den letzten Block der Antwort steht.
  */
-export function barItems(blocks: readonly CodeBlock[], handoff: string | null): BarItem[] {
+export function barItems(blocks: readonly CodeBlock[], handoff: string | null, t: Texts = texts("de")): BarItem[] {
   const items: BarItem[] = [];
   const letzter = blocks.length - 1;
   if (handoff !== null) {
     items.push({
       kind: "handoff",
-      label: HANDOFF_BUTTON_LABEL,
+      label: t["dialog.copyHandoff"],
       tooltip: codeTooltip(handoff, CODE_TOOLTIP_LINES, CODE_TOOLTIP_LINE_LEN),
       block: { lang: "", code: handoff },
       last: letzter >= 0 && blocks[letzter].code === handoff,
@@ -66,7 +68,7 @@ export function barItems(blocks: readonly CodeBlock[], handoff: string | null): 
     if (handoff !== null && block.code === handoff) return;
     items.push({
       kind: "block",
-      label: codeBlockLabel(block, CODE_LABEL_MAX),
+      label: codeBlockLabel(block, CODE_LABEL_MAX, t),
       tooltip: codeTooltip(block.code, CODE_TOOLTIP_LINES, CODE_TOOLTIP_LINE_LEN),
       block,
       last: i === letzter,

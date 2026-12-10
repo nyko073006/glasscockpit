@@ -64,7 +64,7 @@ export class TerminalPane {
     vaultBase: () => string | null,
     options: TerminalOptions,
     /** Was der Drop vom Host braucht: Namen auflösen und Meldungen zeigen (Abend 29). */
-    drop: Pick<TerminalInputOptions, "resolveName" | "notify">,
+    drop: Pick<TerminalInputOptions, "resolveName" | "notify" | "texts">,
   ) {
     this.onResize = onResize;
     this.container = container;

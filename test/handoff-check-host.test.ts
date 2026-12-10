@@ -1,3 +1,5 @@
+import { texts } from "../src/core/i18n";
+import { evaluateHandoffCheck } from "../src/core/handoff-check";
 import { describe, expect, it, vi } from "vitest";
 import type { GitClean } from "../src/core/handoff-check";
 import { gitClean, readHandoffCheck, type HandoffCheckDeps } from "../src/host/handoff-check";
@@ -12,6 +14,14 @@ const basis = (over: Partial<HandoffCheckDeps> = {}): HandoffCheckDeps => ({
 });
 
 describe("readHandoffCheck", () => {
+  it("liefert die Messwerte für einen Sprachwechsel ohne erneute Git- oder Dateiabfrage", async () => {
+    const check = await readHandoffCheck(basis({ git: async () => "dirty" }));
+    expect(check.input).toBeDefined();
+    expect(evaluateHandoffCheck(check.input!, texts("en"))).toMatchObject({
+      tone: "red", gaps: ["Uncommitted changes in the starting folder"],
+      tooltip: "Handoff: 1 gap\nUncommitted changes in the starting folder",
+    });
+  });
   it("a) alles da und neuer als der Start: grün", async () => {
     expect((await readHandoffCheck(basis())).tone).toBe("green");
   });

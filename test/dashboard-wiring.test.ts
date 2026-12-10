@@ -138,7 +138,7 @@ describe("Briefing-Karte: Abhaken mit gemeinsamem Stand", () => {
   });
 
   it("I2) Schalter der Briefing-Karte lösen das Neuladen aus: Merker briefingLoadKey statt nur briefingsDir", () => {
-    expect(view).toMatch(/onSettingsChange\(\(s\) => \{\s*if \(briefingLoadKey\(s\) !== this\.loadedKey\) this\.reload\?\.\(\);/);
+    expect(view).toMatch(/onSettingsChange\(\(s\) => \{[^]*?else if \(briefingLoadKey\(s\) !== this\.loadedKey\) this\.reload\?\.\(\);/);
     expect(view).toMatch(/this\.loadedKey = briefingLoadKey\(/);
     expect(view).not.toMatch(/loadedDir/);
   });

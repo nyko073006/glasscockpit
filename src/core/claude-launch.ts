@@ -1,6 +1,8 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 import { IDE_ENV_KEYS } from "./ide-protocol";
 import { effortArgs, type EffortStep } from "./effort";
-import { type Platform, programCandidates, relativeInside, withPathDirs } from "./platform-path";
+import { type Platform, isAbsolutePath, joinPath, programCandidates, relativeInside, withPathDirs } from "./platform-path";
 
 // Start von Claude Code ohne Shell (Abend 5). Flags geprüft mit `claude --help` 2.1.289 am 04.10.2026.
 
@@ -26,9 +28,14 @@ export function findBinary(
   dirs: readonly string[],
   exists: (path: string) => boolean,
   platform: Platform = "darwin",
+  includeScripts = false,
 ): string | null {
+  if (isAbsolutePath(platform, name)) return exists(name) ? name : null;
+  if (name.includes("/") || (platform === "win32" && /[\\:]/.test(name))) return null;
   for (const dir of dirs) {
-    for (const candidate of programCandidates(platform, dir, name)) {
+    const candidates = platform === "win32" && /\.(exe|cmd|bat|ps1)$/i.test(name)
+      ? [joinPath(platform, dir, name)] : programCandidates(platform, dir, name, includeScripts);
+    for (const candidate of candidates) {
       if (exists(candidate)) return candidate;
     }
   }
@@ -95,7 +102,7 @@ export function buildEnv(
   platform: Platform = "darwin",
 ): Record<string, string> {
   // Unter Windows genau ein Path-Schlüssel (Schreibweise des Originals), Trenner ";" (withPathDirs).
-  const env = withPathDirs(base, path, platform);
+  const env = buildTerminalEnv(base, path, loginLang, platform);
   if (fullscreen) {
     delete env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN;
     delete env.CLAUDE_CODE_DISABLE_MOUSE;
@@ -104,11 +111,16 @@ export function buildEnv(
     env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = "1";
     env.CLAUDE_CODE_DISABLE_MOUSE = "1";
   }
+  Object.assign(env, extra);
+  return env;
+}
+
+export function buildTerminalEnv(base: Record<string, string | undefined>, path: readonly string[], loginLang: string | null, platform: Platform): Record<string, string> {
+  const env = withPathDirs(base, path, platform);
   env.TERM = "xterm-256color";
   env.COLORTERM = "truecolor";
   if (!env.LANG) env.LANG = loginLang || "en_US.UTF-8";
   for (const key of PARENT_SESSION_VARS) delete env[key];
-  Object.assign(env, extra);
   return env;
 }
 
@@ -117,9 +129,9 @@ export function tabTitle(name: string, sessionId: string): string {
   return `${sessionId.slice(0, 8)} · ${name.trim() || "Claude"}`;
 }
 
-export function notFoundMessage(name: string, dirs: readonly string[], platform: Platform = "darwin"): string {
-  if (platform === "win32") return `${name}.exe oder ${name}.cmd nicht gefunden. Gesucht in: ${dirs.join("; ")}`;
-  return [`${name} nicht gefunden. Durchsucht:`, ...dirs.map((dir) => `  ${dir}`)].join("\n");
+export function notFoundMessage(name: string, dirs: readonly string[], platform: Platform = "darwin", t: Texts = texts("de")): string {
+  if (platform === "win32") return t["main.launcher.notFoundWindows"](name, dirs.join("; "));
+  return [t["main.launcher.notFound"](name), ...dirs.map((dir) => `  ${dir}`)].join("\n");
 }
 
 /**

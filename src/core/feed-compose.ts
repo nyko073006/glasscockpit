@@ -13,6 +13,7 @@ import type { CounterState } from "./usage";
  * fertigen Teile hierher; zusammengesetzt wird der Vertrag `CockpitFeed` nur an dieser Stelle.
  */
 export interface FeedParts {
+  claudeControls?: boolean;
   handoffs: OpenHandoff[];
   handoffCheck: HandoffCheck | null;
   sessions: CockpitFeed["sessions"];
@@ -32,6 +33,7 @@ export interface FeedParts {
 
 export function composeFeed(p: FeedParts): CockpitFeed {
   return {
+    ...(p.claudeControls === undefined ? {} : { claudeControls: p.claudeControls }),
     sessions: p.sessions,
     active: p.active ? { id: p.active.id, name: p.active.name, file: p.sessionFiles.get(p.active.claudeId.toLowerCase()) ?? null } : null,
     tokensToday: p.tokens,

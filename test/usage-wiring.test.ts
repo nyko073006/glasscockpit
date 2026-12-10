@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 const USAGE_FILES = ["src/core/usage.ts", "src/host/usage-card.ts", "src/host/usage-fs.ts"];
@@ -45,7 +46,7 @@ describe("Zähler auf Plugin-Ebene (Abend 13)", () => {
   const card = read("src/host/usage-card.ts");
   const main = read("src/main.ts");
   const fsSrc = read("src/host/usage-fs.ts");
-  const tab = read("src/host/settings-tab.ts");
+  const tab = settingsTabSource();
 
   it("die Karte hat keinen eigenen Scanner und keinen eigenen Takt, sie abonniert den Zähler", () => {
     expect(card).not.toMatch(/TranscriptScanner|transcriptFs|setInterval|usagePollDue/);

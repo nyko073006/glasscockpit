@@ -32,6 +32,7 @@ writeFileSync(entry, `
 import type { CockpitFeed } from "../src/core/cockpit-feed";
 import { type CockpitInputs, FIELDS, PANELS, type FieldId, type PanelId, panelValues } from "../src/core/cockpit-panels";
 import { DEFAULT_SETTINGS, type CockpitCrop } from "../src/core/settings";
+import { texts } from "../src/core/i18n";
 import { localDayKey } from "../src/core/vault-state";
 import { createCockpitLayout } from "../src/host/cockpit-layout";
 import background from "../assets/cockpit-bg.jpg";
@@ -39,6 +40,13 @@ import { installObsidianDom } from "../test/helpers/obsidian-dom";
 
 // Chrome hat Obsidians Prototyp-Erweiterung (createEl, createDiv, createSpan, empty, doc, win, createFragment) nicht; cockpit-layout.ts und effort-lever.ts nutzen sie. Vor dem ersten Layout-Aufruf nachbilden.
 installObsidianDom(window);
+
+const hashOf = (key: string): string | null => new RegExp("[#&]" + key + "=([a-zA-Z]+)").exec(location.hash)?.[1] ?? null;
+const language = hashOf("lang") === "en" ? "en" : "de";
+const t = texts(language);
+const sample = (de: string, en: string) => language === "en" ? en : de;
+document.documentElement.lang = language;
+document.title = sample("Cockpit-Ansicht (Vorschau)", "Cockpit view (preview)");
 
 const h = (tag: string, cls: string, text?: string): HTMLElement => {
   const e = document.createElement(tag);
@@ -58,24 +66,27 @@ const card = (title: string, date: string, lines: string[]): HTMLElement => {
   return c;
 };
 const pullHead = h("div", "cockpit-dashboard-head");
-pullHead.append(h("span", "cockpit-pull-status", "zuletzt gepullt 21:20, ok"), h("button", "cockpit-pull-button", "Jetzt pullen"));
+pullHead.append(h("span", "cockpit-pull-status", t["dashboard.pull.ok"]("21:20")), h("button", "cockpit-pull-button", t["dashboard.pull.now"]));
 
 const cards = {
   pull: pullHead,
-  briefing: card("Briefing", localDayKey(Date.now()), ["Platzhalter: In Obsidian steht hier der gerenderte Text der Tagesdatei."]),
-  usage: card("Usage", "Stand gerade eben", ["5 Stunden: 42 % · Reset in 2 Std. 13 Min.", "Woche: 38 %", "Output-Tokens heute: 340.000"]),
-  tasks: card("Aufgaben", "0/3", ["Platzhalter: Aufgabe eins", "Platzhalter: Aufgabe zwei", "Platzhalter: Aufgabe drei"]),
-  skills: card("Skills", "", ["handoff", "plan-tag", "council"]),
-  research: card("Research", "Stand vor 5 Min.", ["Platzhalter: zwei neue Repos"]),
+  briefing: card(t["dashboard.briefing"], localDayKey(Date.now()), [sample("Platzhalter: In Obsidian steht hier der gerenderte Text der Tagesdatei.", "In Obsidian, the contents of the daily file appear here.")]),
+  usage: card(t["usage.title"], sample("Stand gerade eben", "Updated just now"), [
+    sample("5 Stunden: 42 % · Reset in 2 Std. 13 Min.", "5 hours: 42% · Resets in 2 h 13 min"),
+    sample("Woche: 38 %", "Week: 38%"), sample("Output-Tokens heute: 340.000", "Output tokens today: 340,000"),
+  ]),
+  tasks: card(t["today.title"], "0/3", [
+    sample("Platzhalter: Aufgabe eins", "Sample task one"), sample("Platzhalter: Aufgabe zwei", "Sample task two"), sample("Platzhalter: Aufgabe drei", "Sample task three"),
+  ]),
+  skills: card(t["skills.title"], "", ["handoff", "plan-tag", "council"]),
+  research: card(t["research.title"], sample("Stand vor 5 Min.", "Updated 5 min ago"), [sample("Platzhalter: zwei neue Repos", "Sample result: two new repositories")]),
 };
 
 const now = Date.now();
 const pullAt = new Date();
 pullAt.setHours(21, 20, 0, 0);
 const repo = (id: number, name: string) => ({ id, full_name: "beispiel/" + name, html_url: "https://github.com/beispiel/" + name, stargazers_count: 42, description: "", pushed_at: "2026-10-04T10:00:00Z" });
-const task = (line: number, text: string) => ({ kind: "task" as const, line, text, done: false, depth: 0 });
 
-const hashOf0 = (key: string): string | null => new RegExp("[#&]" + key + "=([a-zA-Z]+)").exec(location.hash)?.[1] ?? null;
 const hoch = /[#&]limits=hoch/.test(location.hash);
 const inputs: CockpitInputs = {
   now,
@@ -89,7 +100,7 @@ const inputs: CockpitInputs = {
       },
     },
   },
-  tasks: { kind: "ok", rows: [task(2, "Briefing abarbeiten"), task(3, "Skills ordnen"), task(4, "Research prüfen")] },
+  tasks: { open: ["Briefing abarbeiten", "Skills ordnen", "Research prüfen"], total: 3, tasksMissing: false },
   research: {
     fetched_at: now,
     sections: [{ query: "claude-code", sort: "updated", count: 8, fetched_at: now, items: [repo(1, "cockpit-kit"), repo(2, "claude-notes"), repo(3, "alt")] }],
@@ -136,6 +147,7 @@ const feed: CockpitFeed = {
   effort: "high",
   telegramOn: true,
   soundOn: true,
+  handoffCheck: null,
   handoffs: [
     { project: "Beispiel A", path: "P/A/Handoffs/a.md", created: "2026-01-01", task: "", repo: null },
     { project: "Beispiel B", path: "P/B/Handoffs/b.md", created: "2026-01-01", task: "", repo: null },
@@ -144,7 +156,7 @@ const feed: CockpitFeed = {
 };
 
 // Leeres Vault (Abend 21): Einstellungen und Feed wie nach frischer Installation.
-const leer = hashOf0("vault") === "leer";
+const leer = hashOf("vault") === "leer";
 if (leer) {
   feed.focus = [];
   feed.vault = null;
@@ -154,42 +166,42 @@ if (leer) {
   feed.unset = { projects: true, briefings: true, inbox: true, index: true, daily: true };
   // Alles Vault-Abhängige leer: Briefing nicht eingerichtet, Aufgabendatei fehlt, Pull nicht eingerichtet.
   inputs.briefing = { kind: "unset" };
-  inputs.tasks = { kind: "missing" };
+  inputs.tasks = { open: [], total: 0, tasksMissing: true };
   inputs.pull = { status: "unset", at: now, error: null };
 }
 const settings = leer ? DEFAULT_SETTINGS : { ...DEFAULT_SETTINGS, lintCommand: "/lint" };
 
-// Adresse: crop=full | crop=crop, zoom=<id>, probe, size=BxH, effort=<stufe>, drag=<stufe>, measure
+// Adresse: lang=de | lang=en, crop=full | crop=crop, zoom=<id>, probe, size=BxH, effort=<stufe>, drag=<stufe>, measure
 const sizeHash = /[#&]size=(\\d+)x(\\d+)/.exec(location.hash);
 if (sizeHash) {
   const v = document.getElementById("view")!;
   v.style.width = sizeHash[1] + "px";
   v.style.height = sizeHash[2] + "px";
 }
-const hashOf = (key: string): string | null => new RegExp("[#&]" + key + "=([a-zA-Z]+)").exec(location.hash)?.[1] ?? null;
 const startCrop: CockpitCrop = hashOf("crop") === "full" ? "full" : "crop";
 const startEffort = hashOf("effort");
 if (startEffort !== null && (["aus", "low", "medium", "high", "xhigh", "max"] as string[]).includes(startEffort)) feed.effort = startEffort as CockpitFeed["effort"];
 
 const layout = createCockpitLayout({
   crop: startCrop,
+  language,
   actions: {
-    focusSession: (id) => say("Tab nach vorn: Sitzung " + id),
-    openBriefing: () => say("Briefing öffnen"),
-    openNote: (p) => say("Notiz öffnen: " + p),
-    startLint: () => say("/lint in die aktive Sitzung"),
-    openSettings: () => say("Einstellungen öffnen"),
-    setEffort: (step) => { feed.effort = step; layout.updateFeed(feed, settings, now); say("Effort " + feed.effort); },
-    toggleTelegram: () => { feed.telegramOn = !feed.telegramOn; layout.updateFeed(feed, settings, now); say("Telegram " + (feed.telegramOn ? "an" : "aus")); },
-    toggleSound: () => { feed.soundOn = !feed.soundOn; layout.updateFeed(feed, settings, now); say("Ton " + (feed.soundOn ? "an" : "aus")); },
-    newSession: () => say("Neue Sitzung"),
+    focusSession: (id) => say(sample("Tab nach vorn: Sitzung ", "Switch to session ") + id),
+    openBriefing: () => say(t["cockpit.openBriefing"]),
+    openNote: (p) => say(sample("Notiz öffnen: ", "Open note: ") + p),
+    startLint: () => say(sample("/lint in die aktive Sitzung", "Send /lint to the active session")),
+    openSettings: () => say(t["dashboard.openSettings"]),
+    setEffort: (step) => { feed.effort = step; layout.updateFeed(feed, settings, now); say("Effort " + (step === "aus" ? t["settings.nextEffort.opt.aus"] : step)); },
+    toggleTelegram: () => { feed.telegramOn = !feed.telegramOn; layout.updateFeed(feed, settings, now); say(feed.telegramOn ? t["cockpit.telegramOn"] : t["cockpit.telegramOff"]); },
+    toggleSound: () => { feed.soundOn = !feed.soundOn; layout.updateFeed(feed, settings, now); say(feed.soundOn ? t["cockpit.soundOn"] : t["cockpit.soundOff"]); },
+    newSession: () => say(t["command.new-session"]),
   },
   doc: document,
   backgroundUrl: background,
   cards,
 });
 document.getElementById("view")!.append(layout.el);
-layout.update(panelValues(inputs, (ms) => new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })));
+layout.update(panelValues(inputs, (ms) => new Date(ms).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" }), language));
 layout.updateFeed(feed, settings, now);
 // Zoom per Adresse (#zoom=radar oder #zoom=system) für Fotos.
 const zoomId = hashOf("zoom");
@@ -354,9 +366,17 @@ const bundle = await esbuild.build({
   format: "iife",
   platform: "browser",
   target: "es2020",
+  // Nur die Dateileser benötigen node:path. Bleibt ein Aufruf im Browser-Bundle, bricht die Vorschau unten ab.
+  plugins: [{
+    name: "node-path-nur-fuer-dateileser",
+    setup(build) {
+      build.onResolve({ filter: /^node:path$/ }, (args) => ({ path: args.path, external: true, sideEffects: false }));
+    },
+  }],
   loader: { ".jpg": "dataurl" },
   logLevel: "warning",
 });
+if (bundle.outputFiles[0].text.includes('"node:path"')) throw new Error("Die Vorschau benötigt noch node:path.");
 const css = await esbuild.build({ entryPoints: [join(root, "src/styles.css")], bundle: true, write: false, logLevel: "warning" });
 
 const html = `<!doctype html>

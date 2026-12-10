@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_FILE_VIEWER_IMAGES, DEFAULT_FILE_VIEWER_IMAGE_MAX_MB } from "../src/core/constants";
 import { DEFAULT_SETTINGS, parseSettings, validateSetting } from "../src/core/settings";
 import { ROOT } from "./helpers/files";
+import { texts, type Reason } from "../src/core/i18n";
+import { settingsTabSource } from "./helpers/settings-source";
+
+const grund = (r: Reason | null) => r?.(texts("de")) ?? null;
 
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
 
@@ -17,7 +21,7 @@ describe("Bilder im Datei-Viewer: Einstellungen", () => {
   });
 
   it.each([0, 201, "20", 1.5])("fileViewerImageMaxMb: %j ist ungültig", (v) => {
-    expect(validateSetting("fileViewerImageMaxMb", v)).toBe("ganze Zahl von 1 bis 200");
+    expect(grund(validateSetting("fileViewerImageMaxMb", v))).toBe("ganze Zahl von 1 bis 200");
   });
 
   it("fileViewerImageMaxMb: Zahlen außerhalb werden beim Laden geklemmt, Text fällt auf die Vorgabe", () => {
@@ -44,7 +48,7 @@ describe("Bilder im Datei-Viewer: Einstellungen", () => {
 
 describe("Bilder im Datei-Viewer: Verkabelung", () => {
   it("Einstellungsseite: Schalter und Größe direkt nach der Höchstgröße, vor der Startbreite", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const maxMb = tab.indexOf('"fileViewerMaxMb", "Datei-Viewer: Höchstgröße (MB)"');
     const images = tab.indexOf('"fileViewerImages", "Datei-Viewer: Bilder anzeigen"');
     const imageMax = tab.indexOf('"fileViewerImageMaxMb", "Datei-Viewer: Höchstgröße Bilder (MB)"');
@@ -64,11 +68,11 @@ describe("Bilder im Datei-Viewer: Verkabelung", () => {
   it("Fenster: Bildgrenze nur bei eingeschaltetem Schalter, Knopf, Fehlermeldung", () => {
     const modal = read("src/host/file-viewer-modal.ts");
     expect(modal).toContain("loadFile(this.target.path, this.options.maxMb, this.options.images ? this.options.imageMaxMb : null)");
-    expect(modal).toContain("Mit Standardprogramm öffnen");
-    expect(modal).toContain("openWithDefaultApp(this.target.path)");
-    expect(modal).toContain("Öffnen fehlgeschlagen: ${msg}");
-    expect(modal).toContain('if (result.kind !== "error") this.actionsRow(this.contentEl);');
-    expect(modal).toContain("Binärdatei, keine Anzeige im Fenster.");
+    expect(modal).toContain('this.t["dialog.openDefault"]');
+    expect(modal).toContain("openWithDefaultApp(this.target.path, this.options)");
+    expect(modal).toContain('this.t["dialog.openError"](msg)');
+    expect(modal).toContain('if (result.kind !== "error" && result.kind !== "notFile") this.actionsRow(this.contentEl);');
+    expect(modal).toContain('t["dialog.binaryHint"]');
   });
 
   it("CSS: Knopfzeile", () => {
@@ -111,7 +115,7 @@ describe("Bilder im Datei-Viewer: Bildansicht", () => {
 
   it("onerror zeigt den Hinweis und den Knopf", () => {
     const onerror = body("img.onerror = ", "private viewSize");
-    expect(onerror).toContain("Bild nicht lesbar.");
+    expect(onerror).toContain('t["dialog.unreadableImage"]');
     expect(onerror).toContain("this.actionsRow(");
   });
 
@@ -136,7 +140,7 @@ describe("Bilder im Datei-Viewer: Bildansicht", () => {
   });
 
   it("Titel hängt Maße und Größe über imageInfo an", () => {
-    expect(body("private updateTitle(", "function hintFor")).toContain("imageInfo(this.image.natural.width, this.image.natural.height, this.imageBytes, this.imageSvg)");
+    expect(body("private updateTitle(", "function hintFor")).toContain("imageInfo(this.image.natural.width, this.image.natural.height, this.imageBytes, this.imageSvg, locale(this.t))");
   });
 
   it("save tut ohne Editor nichts (keine Meldung im Bildmodus)", () => {
@@ -146,8 +150,8 @@ describe("Bilder im Datei-Viewer: Bildansicht", () => {
   it("hintFor nennt bei zu großem Bild die Einstellung und nutzt imageMaxMb", () => {
     const hint = body("function hintFor(", "\n}\n");
     expect(hint).toContain("if (result.image)");
-    expect(hint).toContain("Einstellung „Datei-Viewer: Höchstgröße Bilder (MB)“");
-    expect(hint).toContain("${imageMaxMb} MB");
+    expect(hint).toContain('t["dialog.imageTooLarge"](mb(result.size, t), imageMaxMb)');
+    expect(texts("de")["dialog.imageTooLarge"]("3", 2)).toContain("2 MB");
   });
 
   it("Variablennamen im Modal stimmen mit der CSS überein", () => {

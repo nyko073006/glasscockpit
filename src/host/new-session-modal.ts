@@ -1,12 +1,16 @@
-import { type App, type FuzzyMatch, FuzzySuggestModal, Notice, setIcon } from "obsidian";
+import { LocalizedSuggestModal } from "./localized-suggest-modal";
+import type { DialogLanguage } from "./dialog-language";
+import { type App, type FuzzyMatch, Notice, setIcon } from "obsidian";
 import { readdirSync } from "fs";
 import { homedir } from "os";
 import { hostPlatform } from "./host-platform";
+import { type SessionProgram } from "../core/programs";
 import { ChoiceModal } from "./file-viewer-modal";
-import { type SessionChoice, loadProjectDirs, parseHiddenDirs, sessionChoices, vaultFirst } from "../core/new-session";
+import { type SessionChoice, handoffLabel, loadProjectDirs, parseHiddenDirs, sessionChoices, vaultFirst } from "../core/new-session";
 
-export interface NewSessionDeps {
+export interface NewSessionDeps extends DialogLanguage {
   vaultPath: () => string;
+  programName?: string;
   projectsRoot: () => string;
   /** Nachtrag Abend 41: Einstellung „Ausgeblendete Ordner“ (Rohtext), bei jedem Öffnen frisch gelesen. */
   hiddenDirs: () => string;
@@ -20,17 +24,20 @@ export interface NewSessionDeps {
 }
 
 /** „Neue Sitzung“: Vault, Home und jeder Ordner unter dem Projekte-Ordner, bei jedem Öffnen neu gelesen. */
-export class NewSessionModal extends FuzzySuggestModal<SessionChoice> {
+export class NewSessionModal extends LocalizedSuggestModal<SessionChoice> {
   private readonly deps: NewSessionDeps;
   private warned = false; // getItems läuft bei jeder Eingabe, die Notice nur einmal je Modal
   /** Nachtrag 43g: Handoffs dieses Dialogs; weggemachte fallen hier raus, deps.handoffs bleibt unverändert. */
   private handoffs: SessionChoice[];
 
   constructor(app: App, deps: NewSessionDeps) {
-    super(app);
+    super(app, deps);
     this.deps = deps;
     this.handoffs = [...deps.handoffs];
-    this.setPlaceholder("Wo soll claude starten?");
+  }
+
+  protected placeholder(): string {
+    return this.deps.programName ? this.t["dialog.programCwd"](this.deps.programName) : this.t["dialog.newSession"];
   }
 
   getItems(): SessionChoice[] {
@@ -43,29 +50,40 @@ export class NewSessionModal extends FuzzySuggestModal<SessionChoice> {
     );
     if (error !== undefined) {
       console.warn(`Glasscockpit: Projekte-Ordner nicht lesbar (${root}), nur Vault und Home`, error);
-      if (!this.warned) new Notice(`Projektordner nicht lesbar: ${root} (${error}). Einstellungen → Glasscockpit.`, 10000);
+      if (!this.warned) new Notice(this.t["dialog.projectsError"](root, error), 10000);
       this.warned = true;
     }
-    return [...this.handoffs, ...sessionChoices(this.deps.vaultPath(), home, root, dirs, this.deps.lastUsed(), parseHiddenDirs(this.deps.hiddenDirs()), hostPlatform())];
+    const choices = sessionChoices(this.deps.vaultPath(), home, root, dirs, this.deps.lastUsed(), parseHiddenDirs(this.deps.hiddenDirs()), hostPlatform());
+    return [...this.handoffs, ...choices];
   }
 
   /** „claude (Vault)“ steht vor den Projekten, offene Handoffs („Weiter“) stehen davor: Enter ohne Eingabe nimmt den obersten Eintrag, bei offenen Handoffs also „Weiter“, sonst den Vault. */
-  getSuggestions(query: string): FuzzyMatch<SessionChoice>[] {
-    const r = vaultFirst(super.getSuggestions(query), this.deps.vaultPath(), (m) => m.item.cwd);
+  protected sameItem(a: SessionChoice, b: SessionChoice): boolean {
+    return a.cwd === b.cwd && a.handoff?.path === b.handoff?.path && a.baseName === b.baseName;
+  }
+
+  protected orderedSuggestions(query: string): FuzzyMatch<SessionChoice>[] {
+    const r = vaultFirst(super.orderedSuggestions(query), this.deps.vaultPath(), (m) => m.item.cwd);
     return [...r.filter((m) => m.item.handoff), ...r.filter((m) => !m.item.handoff)];
   }
 
   getItemText(item: SessionChoice): string {
-    return item.label;
+    const h = item.handoff;
+    if (h?.project !== undefined) return handoffLabel(h.project, h.task ?? "", h.repoMissing, this.t);
+    const name = this.deps.programName;
+    if (!name || item.handoff) return item.label;
+    if (item.cwd === this.deps.vaultPath()) return this.t["dialog.programVault"](name);
+    if (item.cwd === homedir()) return this.t["dialog.programHome"](name);
+    return this.t["dialog.programFolder"](name, item.baseName);
   }
 
   /** Nachtrag 43g: „Weiter“-Einträge bekommen rechts ein x zum Wegmachen, mit Rückfrage. */
-  renderSuggestion(match: FuzzyMatch<SessionChoice>, el: HTMLElement): void {
-    super.renderSuggestion(match, el);
+  protected drawSuggestion(match: FuzzyMatch<SessionChoice>, el: HTMLElement): void {
+    this.drawDefaultSuggestion(match, el);
     const choice = match.item;
     if (!choice.handoff) return;
     el.addClass("cockpit-handoff-item");
-    const button = el.createEl("button", { cls: "clickable-icon cockpit-handoff-dismiss", attr: { "aria-label": "Handoff wegmachen" } });
+    const button = el.createEl("button", { cls: "clickable-icon cockpit-handoff-dismiss", attr: { "aria-label": this.t["dialog.dismissHandoff"] } });
     setIcon(button, "x");
     // Klick und mousedown nicht an die Liste weitergeben, sonst startet der Eintrag die Sitzung.
     button.addEventListener("mousedown", (e) => { e.preventDefault(); e.stopPropagation(); });
@@ -77,10 +95,10 @@ export class NewSessionModal extends FuzzySuggestModal<SessionChoice> {
   }
 
   private confirmDismiss(choice: SessionChoice): void {
-    new ChoiceModal(this.app, "Handoff wegmachen?", `„${choice.label}“ bekommt status: verworfen und zählt nicht mehr als offen. Die Datei bleibt erhalten.`, [
-      { label: "Abbrechen", action: () => this.inputEl.focus() },
+    new ChoiceModal(this.app, t => t["dialog.confirmDismiss"], t => t["dialog.dismissMessage"](this.getItemText(choice)), [
+      { label: t => t["dialog.cancel"], action: () => this.inputEl.focus() },
       {
-        label: "Wegmachen",
+        label: t => t["dialog.dismiss"],
         warning: true,
         action: () => void this.deps.dismiss(choice).then((ok) => {
           if (ok) this.handoffs = this.handoffs.filter((h) => h.handoff?.path !== choice.handoff?.path);
@@ -89,10 +107,43 @@ export class NewSessionModal extends FuzzySuggestModal<SessionChoice> {
           this.inputEl.focus();
         }),
       },
-    ]).open();
+    ], this.language).open();
   }
 
   onChooseItem(item: SessionChoice): void {
     this.deps.choose(item);
+  }
+}
+
+export class ProgramModal extends LocalizedSuggestModal<SessionProgram> {
+  private readonly programs: SessionProgram[];
+  private readonly choose: (program: SessionProgram) => void;
+
+  constructor(app: App, language: DialogLanguage, programs: SessionProgram[], choose: (program: SessionProgram) => void) {
+    super(app, language);
+    this.programs = programs;
+    this.choose = choose;
+  }
+
+  protected drawSuggestion(match: FuzzyMatch<SessionProgram>, el: HTMLElement): void {
+    this.drawDefaultSuggestion(match, el);
+  }
+
+  protected placeholder(): string {
+    return this.t["dialog.program"];
+  }
+
+  getItems(): SessionProgram[] {
+    return this.programs;
+  }
+
+  getItemText(item: SessionProgram): string {
+    if (item.kind === "claude") return this.t["program.claude"];
+    if (item.kind === "codex") return this.t["program.codex"];
+    return item.name;
+  }
+
+  onChooseItem(item: SessionProgram): void {
+    this.choose(item);
   }
 }

@@ -3,7 +3,67 @@
 exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente bleiben 1`] = `
 [
   {
+    "name": "Sprache / Language",
+  },
+  {
+    "desc": "„Wie Obsidian“ wählt Deutsch, wenn Obsidian auf Deutsch läuft, sonst Englisch. Standardtexte und die Suche nach den voreingestellten Überschriften im Vault folgen der Sprache. Eigene Texte und Überschriften bleiben erhalten. Befehlsnamen wechseln nach dem Neuladen von Obsidian.",
+  },
+  {
+    "control": "dropdown",
+  },
+  {
+    "option": [
+      "auto",
+      "Wie Obsidian",
+    ],
+  },
+  {
+    "option": [
+      "de",
+      "Deutsch",
+    ],
+  },
+  {
+    "option": [
+      "en",
+      "English",
+    ],
+  },
+  {
+    "value": "auto",
+  },
+  {
+    "control": "extra",
+  },
+  {
     "heading": "Sitzungen",
+  },
+  {
+    "name": "Standardprogramm",
+  },
+  {
+    "desc": "Steht in der Programmwahl an erster Stelle. Ist es nicht verfügbar, steht dort Claude Code.",
+  },
+  {
+    "control": "dropdown",
+  },
+  {
+    "option": [
+      "claude",
+      "Claude Code",
+    ],
+  },
+  {
+    "option": [
+      "codex",
+      "Codex",
+    ],
+  },
+  {
+    "value": "claude",
+  },
+  {
+    "control": "extra",
   },
   {
     "name": "Projektordner",
@@ -96,6 +156,39 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
     "control": "extra",
   },
   {
+    "heading": "Eigene Befehle",
+  },
+  {
+    "name": "Hinzufügen",
+  },
+  {
+    "desc": "Lege einen Namen und eine Befehlszeile fest. Einfache und doppelte Anführungszeichen gruppieren Argumente mit Leerzeichen.",
+  },
+  {
+    "control": "text",
+  },
+  {
+    "placeholder": "Name",
+  },
+  {
+    "value": "",
+  },
+  {
+    "control": "text",
+  },
+  {
+    "placeholder": "Befehlszeile",
+  },
+  {
+    "value": "",
+  },
+  {
+    "control": "button",
+  },
+  {
+    "button": "Hinzufügen",
+  },
+  {
     "heading": "Binärdateien",
   },
   {
@@ -120,7 +213,7 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
     "name": "Unterhaltung fortsetzen",
   },
   {
-    "desc": "An: Nach dem Neuladen und bei „Neu starten“ setzt Claude die Unterhaltung fort. Aus: Es beginnt eine neue Unterhaltung, die alte bleibt auf der Platte erhalten.",
+    "desc": "An: Nach dem Neuladen und bei „Neu starten“ setzen Claude und Codex die Unterhaltung fort. Aus: Es beginnt eine neue Unterhaltung, die alte bleibt auf der Platte erhalten.",
   },
   {
     "control": "toggle",
@@ -216,10 +309,25 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
     "control": "extra",
   },
   {
+    "name": "Codex: Rechteabfragen überspringen",
+  },
+  {
+    "desc": "Codex führt Befehle ohne Rechteabfrage und ohne Sandbox aus. Gilt beim nächsten Start einer Codex-Sitzung.",
+  },
+  {
+    "control": "toggle",
+  },
+  {
+    "value": false,
+  },
+  {
+    "control": "extra",
+  },
+  {
     "name": "Ausgeschlossene Dateien für Claude sperren",
   },
   {
-    "desc": "An: Was in Obsidian unter „Dateien und Links → Ausgeschlossene Dateien“ steht, kann Claude in Sitzungen aus Glasscockpit weder lesen noch bearbeiten, auch nicht per cat, egal in welchem Ordner die Sitzung läuft. Ohne Sandbox lesen Shell-Befehle wie grep -r über einen ganzen Ordner trotzdem mit. Nicht gesperrt sind Shell-Tabs und Claude außerhalb von Glasscockpit. Gilt ab dem nächsten Sitzungsstart; beim Start zeigt eine graue Zeile, was gesperrt ist.",
+    "desc": "An: Was in Obsidian unter „Dateien und Links → Ausgeschlossene Dateien“ steht, kann Claude in Sitzungen aus Glasscockpit weder lesen noch bearbeiten, auch nicht per cat, egal in welchem Ordner die Sitzung läuft. Ohne Sandbox lesen Shell-Befehle wie grep -r über einen ganzen Ordner trotzdem mit. Der Ausschluss gilt nur für Claude-Sitzungen aus Glasscockpit. Codex, eigene Befehle und Shell-Tabs sind davon ausgenommen. Gilt ab dem nächsten Sitzungsstart; beim Start zeigt eine graue Zeile, was gesperrt ist.",
   },
   {
     "control": "toggle",
@@ -264,7 +372,7 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
     "name": "Diffs in Obsidian zeigen",
   },
   {
-    "desc": "An: Änderungen von Claude öffnen als farbiger Diff in einem Tab mit Annehmen und Ablehnen; Claude wartet dort auf deine Entscheidung. Braucht die IDE-Brücke: Ist sie aus, ist dieser Schalter aus und gesperrt. Gilt sofort für neue Diffs; Claude erfährt davon erst in einer neu gestarteten Sitzung. Beim Ausschalten werden offene Diffs abgelehnt. Wirkt nur ohne Bypass: Cockpit-Sitzungen starten mit Rechtefreigabe, dann fragt Claude nie und zeigt auch keinen Diff. Für Diffs in der Sitzung mit Shift+Tab den normalen Modus wählen. Aus: Die Abfrage bleibt im Terminal.",
+    "desc": "Zeigt Änderungen von Claude in einem Tab mit „Annehmen“ und „Ablehnen“. Claude wartet dort auf deine Entscheidung. Dafür muss die IDE-Brücke eingeschaltet sein. Starte eine neue Sitzung, damit Claude die Diff-Ansicht erkennt. Ist „Rechteabfragen überspringen“ eingeschaltet, zeigt Claude im Bypass-Modus keine Diffs. Mit Shift+Tab kannst du in der Sitzung zum normalen Modus wechseln. Beim Ausschalten der Diff-Ansicht werden offene Diffs abgelehnt. Danach erscheinen Abfragen im Terminal.",
   },
   {
     "control": "toggle",
@@ -1122,7 +1230,7 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
     "desc": "Wird an die aktive Claude-Sitzung gesendet. {ordner} wird durch den Briefing-Ordner ersetzt.",
   },
   {
-    "control": "text",
+    "control": "textarea",
   },
   {
     "value": "Lies die neueste Datei in {ordner}/ (mein Briefing). Hilf mir, die Handlungsschritte abzuarbeiten: Antworten entwerfen, erst nach meinem OK senden. Womit fangen wir an?",
@@ -1401,7 +1509,7 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
     "name": "Überschrift der Tagespunkte",
   },
   {
-    "desc": "Die Punkte unter dieser Überschrift im heutigen Briefing stehen in der Karte „Heute“; die ersten zwei zeigt die Kanzel. Eine Zeile.",
+    "desc": "Die Punkte unter dieser Überschrift im heutigen Briefing erscheinen in der Karte „Heute“. Die Cockpit-Ansicht zeigt die ersten zwei. Eine Zeile.",
   },
   {
     "control": "text",
@@ -1479,7 +1587,7 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
     "desc": "{datei} wird durch den Handoff-Pfad ersetzt, {auftrag} durch naechster_auftrag.",
   },
   {
-    "control": "text",
+    "control": "textarea",
   },
   {
     "value": "Handoff: {datei}

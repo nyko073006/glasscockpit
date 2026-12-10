@@ -2,14 +2,20 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { hashTree } from "../scripts/lib/native-checksums";
 import { copyNodePty } from "../scripts/lib/native-copy";
 import { packRelease } from "../scripts/lib/release";
 import { type CleanupFs, type DownloadDeps, defaultExtract, downloadNative, nativeInstalled, windowsExtract } from "../src/host/native-download";
-import { nativeAssetUrl } from "../src/core/native-verify";
+import { realDownloadDeps } from "../src/host/native-download-fetch";
+import { NATIVE_DOWNLOAD_TIMEOUT_MS } from "../src/core/constants";
+import { NativeDownloadError, nativeAssetUrl } from "../src/core/native-verify";
 import { ROOT } from "./helpers/files";
+import { texts } from "../src/core/i18n";
 import { ON_WINDOWS } from "./helpers/platform";
+
+const requestUrl = vi.hoisted(() => vi.fn());
+vi.mock("obsidian", () => ({ requestUrl }));
 
 const PTY = join(ROOT, "node_modules", "node-pty");
 const T = "darwin-arm64";
@@ -72,7 +78,7 @@ describe("Abend 26 (4): downloadNative, Erfolg", () => {
     const { d, aufrufe } = deps();
     const r = await downloadNative(OPT(plugin), d);
     expect(r.ok).toBe(true);
-    expect(aufrufe.urls).toEqual([nativeAssetUrl("0.2.0", T)]);
+    expect(aufrufe.urls).toEqual([nativeAssetUrl("0.2.0", T, texts("de"))]);
     const ziel = join(plugin, "native", T);
     expect(existsSync(join(ziel, "alt.txt"))).toBe(false);
     expect(readFileSync(join(ziel, PTYNODE)).equals(readFileSync(join(PTY, "prebuilds", T, "pty.node")))).toBe(true);
@@ -102,7 +108,7 @@ describe("Abend 26 (4): downloadNative, Pflicht-Gegentests (native/ bleibt unver
     expect(r.ok).toBe(false);
     expect(schnappschuss(join(plugin, "native", T))).toBe(vorher);
     expect(readdirSync(plugin)).toEqual(["native"]); // Temp aufgeräumt
-    return r.ok ? "" : r.reason;
+    return r.ok ? "" : r.reason(texts("de"));
   }
 
   it("(a) eine veränderte Datei im entpackten Baum", async () => {
@@ -366,5 +372,71 @@ describe("Abend 26 (4): nativeInstalled", () => {
     copyNodePty(PTY, join(plugin, "native"));
     expect(nativeInstalled(plugin, "darwin", "arm64")).toBe(true);
     expect(nativeInstalled(plugin, "linux", "x64")).toBe(false);
+  });
+});
+
+// Die Fehlergründe werden mit der Sprache der Anzeige aufgelöst.
+describe("Abend 46 (5): Download-Fehler in der gewählten Sprache", () => {
+  const en = texts("en");
+  const de = texts("de");
+  async function grund(extra: Partial<DownloadDeps>, t = en, aendere?: Aenderung): Promise<string> {
+    const plugin = pluginMitAltemNative();
+    const r = await downloadNative(OPT(plugin), deps(aendere, extra).d, () => {}, t);
+    if (r.ok) throw new Error("Download unerwartet ok");
+    return r.reason(t);
+  }
+
+  it("HTTP-Fehler, leere und zu große Antwort: englisch und deutsch", async () => {
+    const url = nativeAssetUrl("0.2.0", T, texts("de"));
+    const http = { fetchBytes: async () => ({ status: 404, bytes: new Uint8Array() }) };
+    const leer = { fetchBytes: async () => ({ status: 200, bytes: new Uint8Array() }) };
+    const gross = { fetchBytes: async () => ({ status: 200, bytes: new Uint8Array(21 * 1024 * 1024) }) };
+    expect(await grund(http)).toBe(`Download failed: HTTP 404 (${url})`);
+    expect(await grund(leer)).toBe("The download is empty.");
+    expect(await grund(gross)).toBe("The download is too large and was stopped.");
+    expect(await grund(http, de)).toBe(`Download fehlgeschlagen: HTTP 404 (${url})`);
+    expect(await grund(leer, de)).toBe("Download ist leer.");
+    expect(await grund(gross, de)).toBe("Download ist zu groß, abgebrochen.");
+  });
+
+  it("Prüfung fehlgeschlagen: Rahmen und Prüfsummengrund in einer Sprache", async () => {
+    const g = await grund({}, en, (z) => writeFileSync(join(z, "lib", "index.js"), "// manipuliert"));
+    expect(g.startsWith("Verification failed, nothing installed: ")).toBe(true);
+    expect(g).toBe("Verification failed, nothing installed: Checksum mismatch: lib/index.js");
+    expect((await grund({}, de, (z) => writeFileSync(join(z, "lib", "index.js"), "// manipuliert"))).startsWith("Prüfung fehlgeschlagen, nichts installiert: ")).toBe(true);
+  });
+
+  // Windows: python3, unzip, ditto (Inventur H19)
+  it.skipIf(ON_WINDOWS)("ein ZIP mit Pfad nach außen und ein kaputtes ZIP: englische Gründe", async () => {
+    const dir = temp("en-zip");
+    const zip = join(dir, "boese.zip");
+    execFileSync("python3", ["-I", "-c", "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('../x.txt','x'); z.close()", zip]);
+    await expect(defaultExtract(zip, join(dir, "z"), en)).rejects.toThrow('Invalid path in the ZIP: "../x.txt"');
+    writeFileSync(join(dir, "k.zip"), "kein zip");
+    await expect(defaultExtract(join(dir, "k.zip"), join(dir, "z2"), en)).rejects.toThrow(/\/usr\/bin\/(unzip|ditto) failed: /);
+    await expect(defaultExtract(join(dir, "k.zip"), join(dir, "z3"), de)).rejects.toThrow(/\/usr\/bin\/(unzip|ditto) fehlgeschlagen: /);
+  });
+});
+
+describe("Netzfehler des Binärdownloads", () => {
+  const netz = () => realDownloadDeps("darwin", texts("de")).fetchBytes("https://example.invalid/")
+    .catch((error: unknown) => {
+      if (!(error instanceof NativeDownloadError)) throw error;
+      return error.reason(texts("en"));
+    });
+
+  it("erhält bei einem Sprachwechsel die technische Ursache", async () => {
+    requestUrl.mockRejectedValueOnce(new Error("ECONNRESET"));
+    expect(await netz()).toBe("No network: ECONNRESET");
+  });
+
+  it("übersetzt auch den bereits ausgelösten Timeout bei der Anzeige", async () => {
+    vi.useFakeTimers();
+    try {
+      requestUrl.mockReturnValueOnce(new Promise<never>(() => {}));
+      const result = netz();
+      await vi.advanceTimersByTimeAsync(NATIVE_DOWNLOAD_TIMEOUT_MS);
+      expect(await result).toBe(`Timeout after ${NATIVE_DOWNLOAD_TIMEOUT_MS / 1000} s`);
+    } finally { vi.useRealTimers(); }
   });
 });

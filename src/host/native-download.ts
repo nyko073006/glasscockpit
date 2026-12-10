@@ -10,8 +10,10 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rename as fsRename, rm
 import { type Dirent, accessSync } from "node:fs";
 import { join } from "node:path";
 import { NATIVE_DOWNLOAD_MAX_BYTES } from "../core/constants";
+import { texts, type Reason } from "../core/i18n";
+import type { Texts } from "../core/texts/en";
 import { NATIVE_CHECKSUMS } from "../core/native-checksums";
-import { type FoundEntry, nativeAssetUrl, verifyNative, zipListingProblem } from "../core/native-verify";
+import { type FoundEntry, NativeDownloadError, nativeAssetUrl, verifyNative, zipListingProblem } from "../core/native-verify";
 import { system32Path } from "../core/platform-path";
 import { nativeLayout, nativePaths } from "../core/shell";
 
@@ -36,17 +38,17 @@ export interface DownloadOptions {
   version: string;
 }
 
-export type DownloadResult = { ok: true; files: number } | { ok: false; reason: string };
+export type DownloadResult = { ok: true; files: number } | { ok: false; reason: Reason };
 
 function text(fehler: unknown): string {
   return fehler instanceof Error ? fehler.message : String(fehler);
 }
 
 // windowsHide: Obsidian ist ein GUI-Prozess; ohne die Option öffnet Windows für tar.exe ein eigenes Konsolenfenster. Auf dem Mac ohne Wirkung.
-function run(datei: string, args: string[]): Promise<string> {
+function run(datei: string, args: string[], t: Texts = texts("de")): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(datei, args, { timeout: 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (fehler, stdout, stderr) => {
-      if (fehler) reject(new Error(`${datei} fehlgeschlagen: ${stderr.trim() || fehler.message}`));
+      if (fehler) reject(new NativeDownloadError((t) => t["settings.native.err.tool"](datei, stderr.trim() || fehler.message), t));
       else resolve(stdout);
     });
   });
@@ -56,11 +58,11 @@ function run(datei: string, args: string[]): Promise<string> {
  * Entpackt mit dem Systemwerkzeug ditto (/usr/bin, auf jedem Mac vorhanden, fragt nie nach, übernimmt die Rechte).
  * Vorher listet unzip -Z1 die Namen: Ein Pfad nach außen (.., absolut) lehnt den ganzen Download ab, bevor etwas geschrieben wird.
  */
-export async function defaultExtract(zipPath: string, destDir: string): Promise<void> {
-  const problem = zipListingProblem(await run("/usr/bin/unzip", ["-Z1", zipPath]));
-  if (problem) throw new Error(problem);
+export async function defaultExtract(zipPath: string, destDir: string, t: Texts = texts("de")): Promise<void> {
+  const problem = zipListingProblem(await run("/usr/bin/unzip", ["-Z1", zipPath], t), t);
+  if (problem) throw problem;
   await mkdir(destDir, { recursive: true });
-  await run("/usr/bin/ditto", ["-x", "-k", zipPath, destDir]);
+  await run("/usr/bin/ditto", ["-x", "-k", zipPath, destDir], t);
 }
 
 /**
@@ -73,17 +75,19 @@ export async function windowsExtract(
   zipPath: string,
   destDir: string,
   systemRoot: string | undefined = process.env.SystemRoot,
-  runner: (file: string, args: string[]) => Promise<string> = run,
+  runner: ((file: string, args: string[]) => Promise<string>) | undefined = undefined,
+  t: Texts = texts("de"),
 ): Promise<void> {
+  const run2 = runner ?? ((file: string, args: string[]) => run(file, args, t));
   const tar = system32Path(systemRoot, "tar.exe");
-  const problem = zipListingProblem(await runner(tar, ["-t", "-f", zipPath]));
-  if (problem) throw new Error(problem);
+  const problem = zipListingProblem(await run2(tar, ["-t", "-f", zipPath]), t);
+  if (problem) throw problem;
   await mkdir(destDir, { recursive: true });
-  await runner(tar, ["-x", "-f", zipPath, "-C", destDir]);
+  await run2(tar, ["-x", "-f", zipPath, "-C", destDir]);
 }
 
-export async function defaultClearQuarantine(dir: string): Promise<void> {
-  await run("/usr/bin/xattr", ["-cr", dir]);
+export async function defaultClearQuarantine(dir: string, t: Texts = texts("de")): Promise<void> {
+  await run("/usr/bin/xattr", ["-cr", dir], t);
 }
 
 /** Liest den Baum mit lstat: Symlinks werden als Symlinks gemeldet und nie betreten oder gelesen. */
@@ -213,24 +217,29 @@ export async function cleanupStaleDownloads(
   return { entfernt, inBenutzung };
 }
 
+/** Schritte, die der Aufrufer anzeigt; den Text je Sprache liefert die Texttabelle (`settings.native.step.*`). */
+export type DownloadStep = "download" | "unpack" | "verify" | "install";
+
 /**
- * Lädt und installiert native/<ziel>/ (darwin-<arch> oder win32-<arch>). Wirft nie: Fehler kommen als Ergebnis mit deutschem Grund zurück.
+ * Lädt und installiert native/<ziel>/ (darwin-<arch> oder win32-<arch>). Wirft nie: der Grund wird erst bei der Anzeige in die aktuelle Sprache gesetzt.
  * Die Summen sind fest (NATIVE_CHECKSUMS) und nicht über Optionen änderbar.
  */
 export async function downloadNative(
   opt: DownloadOptions,
   deps: DownloadDeps,
-  report: (schritt: string) => void = () => {},
+  report: (schritt: DownloadStep) => void = () => {},
+  /** Texte der Fehlergründe in der gewählten Sprache; der Aufrufer liest sie bei jedem Klick frisch. */
+  t: Texts = texts("de"),
 ): Promise<DownloadResult> {
   const target = `${opt.platform}-${opt.arch}`;
   let url: string;
   try {
-    url = nativeAssetUrl(opt.version, target);
+    url = nativeAssetUrl(opt.version, target, t);
   } catch (fehler) {
-    return { ok: false, reason: text(fehler) };
+    return { ok: false, reason: fehler instanceof NativeDownloadError ? fehler.reason : () => text(fehler) };
   }
   const erwartet = (NATIVE_CHECKSUMS as Record<string, Readonly<Record<string, string>>>)[target];
-  if (!erwartet) return { ok: false, reason: `Keine Prüfsummen für ${target}.` };
+  if (!erwartet) return { ok: false, reason: (t) => t["settings.native.err.noChecksums"](target) };
 
   const nativeRoot = join(opt.pluginDir, "native");
   const ziel = join(nativeRoot, target);
@@ -239,28 +248,28 @@ export async function downloadNative(
   let temp: string | null = null;
   try {
     temp = await mkdtemp(join(opt.pluginDir, TEMP_PREFIX));
-    report("Lade Binärdateien …");
+    report("download");
     const res = await deps.fetchBytes(url);
-    if (res.status !== 200) return { ok: false, reason: `Download fehlgeschlagen: HTTP ${res.status} (${url})` };
-    if (res.bytes.length === 0) return { ok: false, reason: "Download ist leer." };
-    if (res.bytes.length > NATIVE_DOWNLOAD_MAX_BYTES) return { ok: false, reason: "Download ist zu groß, abgebrochen." };
+    if (res.status !== 200) return { ok: false, reason: (t) => t["settings.native.err.http"](res.status, url) };
+    if (res.bytes.length === 0) return { ok: false, reason: (t) => t["settings.native.err.empty"] };
+    if (res.bytes.length > NATIVE_DOWNLOAD_MAX_BYTES) return { ok: false, reason: (t) => t["settings.native.err.tooBig"] };
 
     const zip = join(temp, "native.zip");
     const entpackt = join(temp, "entpackt");
     await writeFile(zip, res.bytes);
-    report("Entpacke …");
+    report("unpack");
     await deps.extract(zip, entpackt);
 
-    report("Prüfe Prüfsummen …");
+    report("verify");
     const baum = await readTree(entpackt);
     const pruefung = verifyNative(erwartet, baum);
-    if (!pruefung.ok) return { ok: false, reason: `Prüfung fehlgeschlagen, nichts installiert: ${pruefung.reason}` };
+    if (!pruefung.ok) return { ok: false, reason: (t) => t["settings.native.err.verify"](pruefung.reason(t)) };
 
     // Vor dem Tausch: Rechte und Quarantäne am geprüften Baum. Scheitert das, bleibt native/ unberührt.
     for (const datei of nativeLayout(opt.platform, opt.arch).executables) await chmod(join(entpackt, datei), 0o755);
     await deps.clearQuarantine(entpackt);
 
-    report("Installiere …");
+    report("install");
     await mkdir(nativeRoot, { recursive: true });
     const sicherung = join(temp, "alt");
     const hatAlt = await exists(ziel);
@@ -273,7 +282,7 @@ export async function downloadNative(
     }
     return { ok: true, files: baum.filter((e) => e.kind === "file").length };
   } catch (fehler) {
-    return { ok: false, reason: text(fehler) };
+    return { ok: false, reason: fehler instanceof NativeDownloadError ? fehler.reason : () => text(fehler) };
   } finally {
     if (temp) await removeUnlessLoaded(temp, deps.cleanup);
   }

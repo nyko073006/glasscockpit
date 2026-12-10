@@ -1,4 +1,5 @@
 import { RECENT_SKILLS_MAX } from "./constants";
+import type { Language } from "./i18n";
 import type { LaunchEntry } from "./discovery";
 
 /** Name nach vorn, Dopplung entfernt, auf max gekürzt. Die Eingabe bleibt unverändert. */
@@ -7,7 +8,7 @@ export function pushRecent(list: readonly string[], name: string, max: number = 
 }
 
 /** Zuletzt benutzte zuerst (nur, die es noch gibt), der Rest alphabetisch ohne Rücksicht auf Groß/Klein und Akzente. */
-export function rankSkills(skills: LaunchEntry[], recents: string[]): LaunchEntry[] {
+export function rankSkills(skills: LaunchEntry[], recents: string[], language: Language = "de"): LaunchEntry[] {
   const byName = new Map(skills.map((s) => [s.name, s]));
   const used: LaunchEntry[] = [];
   const seen = new Set<string>();
@@ -18,7 +19,7 @@ export function rankSkills(skills: LaunchEntry[], recents: string[]): LaunchEntr
   // Bei Gleichstand (apfel / Äpfel) entscheidet der genaue Vergleich, damit die Reihenfolge nicht von der Eingabe abhängt.
   const rest = skills
     .filter((s) => !seen.has(s.name))
-    .sort((a, b) => a.name.localeCompare(b.name, "de", { sensitivity: "base" }) || a.name.localeCompare(b.name, "de"));
+    .sort((a, b) => a.name.localeCompare(b.name, language, { sensitivity: "base" }) || a.name.localeCompare(b.name, language));
   return [...used, ...rest];
 }
 

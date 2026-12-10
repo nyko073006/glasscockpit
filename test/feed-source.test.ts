@@ -128,6 +128,22 @@ describe("CockpitFeedSource", () => {
     expect(source.feed().handoffs).toEqual([h]);
   });
 
+  it("liest nach einem Sprachwechsel während des Ladens die neue Fokusüberschrift", async () => {
+    let focusHeading = "Heute dran";
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const { source } = rig({
+      settings: () => ({ ...DEFAULT_SETTINGS, focusHeading }),
+      readFocus: async (s) => { await pending; return [s.focusHeading]; },
+    });
+    const first = source.refresh();
+    focusHeading = "Today's focus";
+    const second = source.refresh();
+    release();
+    await Promise.all([first, second]);
+    expect(source.feed().focus).toEqual(["Today's focus"]);
+  });
+
   it("läuft nicht parallel: ein zweiter refresh mitten im Lauf liest nicht noch einmal", async () => {
     let gate!: () => void;
     const hold = new Promise<void>((r) => { gate = r; });

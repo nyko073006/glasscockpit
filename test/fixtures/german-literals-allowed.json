@@ -1,0 +1,87 @@
+{
+  "src/core/day-scan.ts": {
+    "Cockpit: git-Verzeichnis von ${…} nicht lesbar: ${…}": "Diagnose des Git-Scans im Entwicklerprotokoll.",
+    "Cockpit: Repo-Liste nicht lesbar: ${…}": "Diagnose des Git-Scans im Entwicklerprotokoll.",
+    "Cockpit: Abonnent der Tageszahlen gescheitert: ${…}": "Diagnose des Git-Scans im Entwicklerprotokoll."
+  },
+  "src/core/deploy-target.ts": {
+    "Pfad ist nicht absolut": "Ausgabe des lokalen Deploy-Skripts im Terminal.",
+    "Pfad enthält ein ..-Segment": "Ausgabe des lokalen Deploy-Skripts im Terminal.",
+    "Pfad enthält ${…} (Schreibweise egal)": "Ausgabe des lokalen Deploy-Skripts im Terminal.",
+    "Pfad endet nicht auf ${…} (letztes Segment muss genau so heißen)": "Ausgabe des lokalen Deploy-Skripts im Terminal.",
+    "${…} ist kein gültiges JSON": "Ausgabe des lokalen Deploy-Skripts im Terminal.",
+    "${…} braucht ein Feld \"target\" mit einem absoluten Pfad": "Ausgabe des lokalen Deploy-Skripts im Terminal.",
+    "Kein Deploy-Ziel. Entweder die Umgebungsvariable COCKPIT_DEPLOY_TARGET setzen oder deploy.local.json in der Repo-Wurzel anlegen (Vorlage: deploy.local.example.json).": "Ausgabe des lokalen Deploy-Skripts im Terminal.",
+    "Ziel aus ${…} ungültig: ${…}": "Ausgabe des lokalen Deploy-Skripts im Terminal."
+  },
+  "src/core/ide-diff.ts": {
+    "${…} enthält ein ungültiges Zeichen": "Fester Validierungsgrund im MCP-Ergebnis von openDiff.",
+    "${…} ist leer": "Fester Validierungsgrund im MCP-Ergebnis von openDiff.",
+    "${…} muss ein absoluter Pfad sein": "Fester Validierungsgrund im MCP-Ergebnis von openDiff."
+  },
+  "src/core/ide-protocol.ts": {
+    "Pfad der Notiz, absolut oder relativ zum Vault": "Eingabeschema für den IDE-Client, kein Text einer Plugin-Ansicht.",
+    "Pfad darf kein .. enthalten": "Feste JSON-RPC-Fehlermeldung im IDE-Protokoll.",
+    "Pfad enthält ein ungültiges Zeichen": "Feste JSON-RPC-Fehlermeldung im IDE-Protokoll.",
+    "Pfad ist leer": "Feste JSON-RPC-Fehlermeldung im IDE-Protokoll.",
+    "Pfad liegt außerhalb des Vaults": "Feste JSON-RPC-Fehlermeldung im IDE-Protokoll.",
+    "Pfad zeigt keine Datei": "Feste JSON-RPC-Fehlermeldung im IDE-Protokoll.",
+    "Vault-Ordner unbekannt": "Feste JSON-RPC-Fehlermeldung im IDE-Protokoll.",
+    "kein JSON": "Feste JSON-RPC-Fehlermeldung im IDE-Protokoll.",
+    "kein Objekt": "Feste JSON-RPC-Fehlermeldung im IDE-Protokoll."
+  },
+  "src/core/public-check.ts": {
+    "${…}, binär": "Ausgabe der Prüfung des öffentlichen Exports im Terminal.",
+    "binär": "Ausgabe der Prüfung des öffentlichen Exports im Terminal."
+  },
+  "src/core/repo-scan.ts": {
+    "Cockpit: Repo-Liste nicht lesbar: ${…}": "Diagnose der Repo-Abfrage im Entwicklerprotokoll.",
+    "Cockpit: Abonnent der Repo-Ampel gescheitert: ${…}": "Diagnose der Repo-Abfrage im Entwicklerprotokoll."
+  },
+  "src/core/thresholds-sync.ts": {
+    "Cockpit: thresholds.json nicht geschrieben: ${…}": "Schreibfehler für das Entwicklerprotokoll."
+  },
+  "src/core/usage.ts": {
+    "Cockpit: tokens-today.json nicht geschrieben: ${…}": "Diagnose des Zählers im Entwicklerprotokoll.",
+    "Cockpit: Abonnent des Zählers gescheitert: ${…}": "Diagnose des Zählers im Entwicklerprotokoll."
+  },
+  "src/host/attention-alert.ts": {
+    "Notification im Fenster nicht verfügbar": "Fehler der Banner-API, ausschließlich als console.warn protokolliert.",
+    "kein Fenster": "Fehler der Banner-API, ausschließlich als console.warn protokolliert."
+  },
+  "src/host/clear-guard.ts": {
+    "Übergabe-Check vor /clear gescheitert: ${…}": "Diagnose der Handoff-Prüfung, vom Host über console.warn protokolliert."
+  },
+  "src/host/feed-source.ts": {
+    "Cockpit: ${…} nicht gelesen: ${…}": "Bezeichnung und Meldung für das Entwicklerprotokoll der Feed-Quelle.",
+    "Übergabe-Check": "Bezeichnung und Meldung für das Entwicklerprotokoll der Feed-Quelle."
+  },
+  "src/host/handoff-vault.ts": {
+    "HUB nicht lesbar: ${…} (${…})": "Lesediagnose für console.warn. Der Dialog erhält nur die lesbaren Einträge.",
+    "Handoff nicht lesbar: ${…} (${…})": "Lesediagnose für console.warn. Der Dialog erhält nur die lesbaren Einträge."
+  },
+  "src/host/ide-diff-fs.ts": {
+    "Datei ist zu groß für die Diff-Ansicht (${…} MB, Grenze ${…} MB)": "Fester Lesefehler, der im openDiff-Ergebnis an den IDE-Client geht."
+  },
+  "src/host/ide-diff.ts": {
+    "Alte Fassung nicht lesbar: ${…}": "Fester Fehlertext in der openDiff-Antwort an den IDE-Client."
+  },
+  "src/host/ide-editor.ts": {
+    "Datei nicht im Vault oder nicht als Tab darstellbar: ${…}": "Feste Antwort der Editor-Tools an den IDE-Client.",
+    "Vault-Ordner unbekannt": "Feste Antwort der Editor-Tools an den IDE-Client."
+  },
+  "src/host/ide-server.ts": {
+    "Glasscockpit, IDE-Brücke: Serverfehler: ${…}": "Warnung im Entwicklerprotokoll der IDE-Brücke.",
+    "Glasscockpit, IDE-Brücke: WebSocket-Fehler: ${…}": "Warnung im Entwicklerprotokoll der IDE-Brücke.",
+    "Glasscockpit, IDE-Brücke: Start fehlgeschlagen: ${…}": "Warnung im Entwicklerprotokoll der IDE-Brücke.",
+    "Glasscockpit, IDE-Brücke: Lockfile nicht gelöscht": "Warnung im Entwicklerprotokoll der IDE-Brücke.",
+    "Glasscockpit, IDE-Brücke: Senden fehlgeschlagen: ${…}": "Warnung im Entwicklerprotokoll der IDE-Brücke.",
+    "Glasscockpit, IDE-Brücke: Nachricht nicht verarbeitet: ${…}": "Warnung im Entwicklerprotokoll der IDE-Brücke.",
+    "Glasscockpit, IDE-Brücke: Verbindungsfehler: ${…}": "Warnung im Entwicklerprotokoll der IDE-Brücke.",
+    "Glasscockpit, IDE-Brücke: Verbindung ${…} nicht aufgeräumt: ${…}": "Warnung im Entwicklerprotokoll der IDE-Brücke."
+  },
+  "src/host/idle-time.ts": {
+    "powerMonitor nicht verfügbar": "Fehler der Leerlaufmessung, nur im Entwicklerprotokoll.",
+    "ungültiger Wert": "Fehler der Leerlaufmessung, nur im Entwicklerprotokoll."
+  }
+}

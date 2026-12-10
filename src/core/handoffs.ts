@@ -1,3 +1,5 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 import { readFrontmatter, splitFrontmatter, type YamlParse } from "./frontmatter";
 
 /** Ein offener Handoff je Projekt (Abend 19h). repo: Ordner aus dem HUB, null = Start im Vault. */
@@ -53,19 +55,19 @@ function statusValue(raw: string): string {
   return v.replace(/(^|[ \t]+)#.*$/, "").trim();
 }
 /** Setzt status: <status> und das gleichnamige Datumsfeld <status>: <day> (fehlt es, direkt nach status); alle anderen Zeilen bleiben bytegleich. */
-function markStatus(text: string, status: "aufgenommen" | "verworfen", day: string): { ok: true; content: string } | { ok: false; reason: string } {
+function markStatus(text: string, status: "aufgenommen" | "verworfen", day: string, t: Texts = texts("de")): { ok: true; content: string } | { ok: false; reason: string } {
   const lines = text.split("\n");
-  if (lines[0]?.replace(/\r$/, "").replace(/^\uFEFF/, "") !== "---") return { ok: false, reason: "Handoff ohne Frontmatter" };
+  if (lines[0]?.replace(/\r$/, "").replace(/^\uFEFF/, "") !== "---") return { ok: false, reason: t["main.noFrontmatter"] };
   const end = lines.findIndex((l, i) => i > 0 && l.replace(/\r$/, "") === "---");
-  if (end < 0) return { ok: false, reason: "Handoff ohne Frontmatter" };
+  if (end < 0) return { ok: false, reason: t["main.noFrontmatter"] };
   const field = new RegExp(`^${status}[ \\t]*:.*?(\\r?)$`);
   let statusAt = -1; let fieldAt = -1; let cr = "";
   for (let i = 1; i < end; i++) {
     const s = STATUS.exec(lines[i]);
-    if (s && statusAt < 0) { if (statusValue(s[1]) !== "offen") return { ok: false, reason: "Handoff ist nicht offen" }; statusAt = i; cr = s[2]; }
+    if (s && statusAt < 0) { if (statusValue(s[1]) !== "offen") return { ok: false, reason: t["main.handoffNotOpen"] }; statusAt = i; cr = s[2]; }
     else if (field.test(lines[i]) && fieldAt < 0) fieldAt = i;
   }
-  if (statusAt < 0) return { ok: false, reason: "Handoff ist nicht offen" };
+  if (statusAt < 0) return { ok: false, reason: t["main.handoffNotOpen"] };
   lines[statusAt] = `status: ${status}${cr}`;
   const dated = `${status}: ${day}${cr}`;
   if (fieldAt >= 0) lines[fieldAt] = dated; else lines.splice(statusAt + 1, 0, dated);
@@ -73,13 +75,13 @@ function markStatus(text: string, status: "aufgenommen" | "verworfen", day: stri
 }
 
 /** Setzt status: aufgenommen und aufgenommen: <day>; alle anderen Zeilen bleiben bytegleich. */
-export function markTakenUp(text: string, day: string): { ok: true; content: string } | { ok: false; reason: string } {
-  return markStatus(text, "aufgenommen", day);
+export function markTakenUp(text: string, day: string, t: Texts = texts("de")): { ok: true; content: string } | { ok: false; reason: string } {
+  return markStatus(text, "aufgenommen", day, t);
 }
 
 /** Nachtrag 43g: Handoff im Dialog „Wo soll claude starten?“ weggemacht. status: verworfen und verworfen: <day>, sonst bytegleich. */
-export function markDismissed(text: string, day: string): { ok: true; content: string } | { ok: false; reason: string } {
-  return markStatus(text, "verworfen", day);
+export function markDismissed(text: string, day: string, t: Texts = texts("de")): { ok: true; content: string } | { ok: false; reason: string } {
+  return markStatus(text, "verworfen", day, t);
 }
 
 export function isoDay(d: Date): string {

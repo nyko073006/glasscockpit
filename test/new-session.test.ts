@@ -1,3 +1,4 @@
+import { programChoices, splitCommandLine } from "../src/core/programs";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_HIDDEN_PROJECT_DIRS } from "../src/core/constants";
 import { claudeProjectDirName, handoffChoices, loadProjectDirs, parseHiddenDirs, sessionChoices, vaultFirst, type SessionChoice } from "../src/core/new-session";
@@ -59,7 +60,7 @@ describe("handoffChoices (Abend 19h)", () => {
   const h = (project: string, repo: string | null, task = "weiter") => ({ project, path: `P/${project}/Handoffs/a.md`, created: "2026-01-01", task, repo });
   it("Label, Ordner und Startnachricht", () => {
     expect(handoffChoices([h("A", "/Users/alex/a")], "/Users/alex/vault", "Handoff: {datei} / {auftrag}", () => true)).toEqual([
-      { label: "Weiter: A, weiter", cwd: "/Users/alex/a", baseName: "a", handoff: { path: "P/A/Handoffs/a.md", prompt: "Handoff: P/A/Handoffs/a.md / weiter", repoMissing: false } },
+      { label: "Weiter: A, weiter", cwd: "/Users/alex/a", baseName: "a", handoff: { path: "P/A/Handoffs/a.md", prompt: "Handoff: P/A/Handoffs/a.md / weiter", repoMissing: false, project: "A", task: "weiter" } },
     ]);
   });
   it("ohne repo oder fehlender Ordner: Vault, Hinweis im Label", () => {
@@ -206,5 +207,26 @@ describe("Ausgeblendete Ordner (Nachtrag Abend 41)", () => {
     const seen: string[] = [];
     sessionChoices("/v", "/h", "/p", ["a", "worktrees"], (c) => { seen.push(c); return 0; }, ["worktrees"]);
     expect(seen).toEqual(["/p/a"]);
+  });
+});
+
+describe("Programmwahl", () => {
+  const custom = [{ name: "Demo", commandLine: 'demo "a b"' }];
+
+  it("stellt den verfügbaren Standard voran und fällt sonst auf Claude zurück", () => {
+    expect(programChoices([], false, "codex").map((p) => p.kind)).toEqual(["claude"]);
+    expect(programChoices(custom, true, "codex").map((p) => p.kind)).toEqual(["codex", "claude", "command"]);
+    expect(programChoices(custom, true, "Demo").map((p) => p.kind)).toEqual(["command", "claude", "codex"]);
+    expect(programChoices(custom, false, "Entfernt").map((p) => p.kind)).toEqual(["claude", "command"]);
+    expect(programChoices(custom, true, "claude", true)).toEqual([{ kind: "command", ...custom[0] }]);
+  });
+
+  it("gruppiert Argumente, behält Windows-Pfade unverändert und wertet Shell-Zeichen nicht aus", () => {
+    const file = String.raw`C:\Program Files\Demo\demo.exe`;
+    expect(splitCommandLine(`"${file}" --label='zwei Wörter' "" '$HOME' '&'`)).toEqual([file, "--label=zwei Wörter", "", "$HOME", "&"]);
+  });
+
+  it.each(["", '"" --flag', "demo 'offen", "demo\nweiter"])("verwirft ungültige Zeilen %j", (line) => {
+    expect(splitCommandLine(line)).toBeNull();
   });
 });

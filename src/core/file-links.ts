@@ -558,14 +558,18 @@ export function imageMime(path: string): string | null {
 
 /** Dateigröße lesbar: B, KB (gerundet) oder MB mit einer Nachkommastelle, deutsch. */
 export function formatBytes(size: number): string {
+  return bytesLabel(size, "de-DE");
+}
+
+function bytesLabel(size: number, locale: string): string {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;
-  return `${(size / (1024 * 1024)).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB`;
+  return `${(size / (1024 * 1024)).toLocaleString(locale, { maximumFractionDigits: 1 })} MB`;
 }
 
 /** Titelzusatz eines Bildes: `375 × 812 px · 240 KB`; bei SVG nur `SVG · 1 KB` (ohne width/height meldet Chromium 300x150). */
-export function imageInfo(width: number, height: number, size: number, svg: boolean): string {
-  return svg ? `SVG \u00b7 ${formatBytes(size)}` : `${width} \u00d7 ${height} px \u00b7 ${formatBytes(size)}`;
+export function imageInfo(width: number, height: number, size: number, svg: boolean, locale = "de-DE"): string {
+  return svg ? `SVG \u00b7 ${bytesLabel(size, locale)}` : `${width} \u00d7 ${height} px \u00b7 ${bytesLabel(size, locale)}`;
 }
 
 /** Vor dem Speichern: Hat sich die Datei seit dem Öffnen geändert (mtime) oder ist sie weg (null), wird gefragt. */

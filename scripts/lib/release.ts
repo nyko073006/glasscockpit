@@ -8,6 +8,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NATIVE_CHECKSUMS } from "../../src/core/native-checksums.ts";
+import { deSettings } from "../../src/core/texts/de-settings.ts";
 import { verifyNative } from "../../src/core/native-verify.ts";
 import { hashTree } from "./native-checksums.ts";
 import { PTY_TARGETS, copyNodePty } from "./native-copy.ts";
@@ -62,7 +63,7 @@ export function packRelease({ root, ptyQuelle, checksums = NATIVE_CHECKSUMS }: P
     for (const ziel of PTY_TARGETS) {
       const r = verifyNative(checksums[ziel] ?? {}, hashTree(join(ordner, "native", ziel)));
       if (!r.ok) {
-        throw new Error(`native-checksums.ts passt nicht zum Paket (${ziel}): ${r.reason}. Erst npm run native-checksums ausführen.`);
+        throw new Error(`native-checksums.ts passt nicht zum Paket (${ziel}): ${r.reason(deSettings)}. Erst npm run native-checksums ausführen.`);
       }
     }
 

@@ -1,3 +1,4 @@
+import type { Language } from "../core/i18n";
 import type { CockpitFeed, CockpitFeedActions } from "../core/cockpit-feed";
 import { type CockpitInputs, type PanelId, panelValues, zoomTargets } from "../core/cockpit-panels";
 import type { CockpitCrop, CockpitSettings, DashboardLayout } from "../core/settings";
@@ -18,6 +19,7 @@ export interface LayoutControllerDeps {
   backgroundUrl: string;
   /** Gewählte Ansicht, bei jeder Nutzung frisch gelesen. */
   layout: () => DashboardLayout;
+  uiLanguage?: () => Language;
   /** Gewählter Ausschnitt der Cockpit-Ansicht (zugeschnitten oder voll), bei jeder Nutzung frisch gelesen. */
   crop: () => CockpitCrop;
   /** Meldet jede Änderung der Einstellungen; der Rückgabewert meldet ab. */
@@ -84,6 +86,7 @@ export class DashboardLayoutController {
       backgroundUrl: d.backgroundUrl,
       cards: { pull: d.head, briefing: d.cards[0], usage: d.cards[1], tasks: d.cards[2], skills: d.cards[3], research: d.cards[4] },
       crop: d.crop(),
+      language: d.uiLanguage?.(),
       actions: d.actions,
       onZoom: (panel) => {
         // Das Briefing zeigt im Zoom seinen Text: aufklappen, und danach genau so zurücklassen, wie es war.
@@ -107,7 +110,9 @@ export class DashboardLayoutController {
   /** Zeichnet die Instrumente aus den Ständen neu; ohne Cockpit-Ansicht nichts zu tun. */
   refresh(): void {
     if (!this.layout) return;
-    this.layout.update(panelValues(this.deps.inputs(), this.deps.clock));
+    const language = this.deps.uiLanguage?.() ?? "de";
+    this.layout.setLanguage(language);
+    this.layout.update(panelValues(this.deps.inputs(), this.deps.clock, language));
     const { feed, settings, now } = this.deps;
     if (feed && settings) this.layout.updateFeed(feed(), settings(), (now ?? Date.now)());
   }

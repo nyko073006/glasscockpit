@@ -1,6 +1,7 @@
+import { texts } from "../src/core/i18n";
 import { describe, expect, it } from "vitest";
 import {
-  type HandoffCheckInput, clearNeedsConfirm, evaluateHandoffCheck, handoffPathCandidates, NO_SESSION_CHECK,
+  type HandoffCheckInput, clearNeedsConfirm, evaluateHandoffCheck, handoffPathCandidates, noSessionCheck,
 } from "../src/core/handoff-check";
 
 const P = "Handoff:";
@@ -94,7 +95,7 @@ describe("evaluateHandoffCheck", () => {
     expect(c).toEqual({ tone: "gray", gaps: [], lines: ["Kein Handoff-Block in dieser Sitzung."], tooltip: "Übergabe: kein Handoff-Block" });
   });
   it("NO_SESSION_CHECK", () => {
-    expect(NO_SESSION_CHECK).toEqual({ tone: "gray", gaps: [], lines: ["Keine aktive Sitzung."], tooltip: "Übergabe: keine aktive Sitzung" });
+    expect(noSessionCheck(texts("de"))).toEqual({ tone: "gray", gaps: [], lines: ["Keine aktive Sitzung."], tooltip: "Übergabe: keine aktive Sitzung" });
   });
 });
 
@@ -104,7 +105,7 @@ describe("clearNeedsConfirm", () => {
     expect(clearNeedsConfirm(rot, true)).toEqual(["Ungesicherte Änderungen im Startordner"]);
     expect(clearNeedsConfirm(rot, false)).toBeNull();
     expect(clearNeedsConfirm(evaluateHandoffCheck(ok), true)).toBeNull();
-    expect(clearNeedsConfirm(NO_SESSION_CHECK, true)).toBeNull();
+    expect(clearNeedsConfirm(noSessionCheck(texts("de")), true)).toBeNull();
     expect(clearNeedsConfirm(null, true)).toBeNull();
   });
 });

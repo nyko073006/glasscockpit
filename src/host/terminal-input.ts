@@ -1,3 +1,4 @@
+import type { DialogLanguage } from "./dialog-language";
 import { existsSync } from "node:fs";
 import type { Terminal } from "@xterm/xterm";
 import { PASTE_DEBOUNCE_MS } from "../core/constants";
@@ -10,7 +11,7 @@ import { readClipboard, writeClipboard } from "./clipboard";
 import { electronModule } from "./electron";
 import type { PopoutWindow } from "./popout-window";
 
-export interface TerminalInputOptions {
+export interface TerminalInputOptions extends DialogLanguage {
   /** Plattform des Rechners (hostPlatform()): Tastenbelegung und Zwischenablage-Kürzel. */
   platform: Platform;
   term: Terminal;
@@ -225,7 +226,7 @@ export class TerminalInput {
       if (paths.length === 0) continue;
       console.debug(`Glasscockpit: Drop über Stufe ${name}`, paths);
       // Pfade, die Claude als @-Erwähnung nicht lesen kann, werden nicht eingefügt; die übrigen schon.
-      const { text, notice } = planDrop(paths, this.opts.platform);
+      const { text, notice } = planDrop(paths, this.opts.platform, this.opts.texts?.());
       if (notice) this.opts.notify(notice);
       if (text) this.opts.write(text);
       return;

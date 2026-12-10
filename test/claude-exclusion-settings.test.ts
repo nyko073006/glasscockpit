@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { applyDependencies, DEFAULT_SETTINGS, dependencyReason, parseSettings } from "../src/core/settings";
+import { texts, type Reason } from "../src/core/i18n";
+
+const grund = (r: Reason | null) => r?.(texts("de")) ?? null;
 
 describe("Ausschluss-Einstellungen (Abend 33)", () => {
   it("Vorgaben: Sperre an, Sandbox aus; fehlende Schlüssel in geladenen Daten bekommen die Vorgaben", () => {
@@ -31,9 +34,9 @@ describe("Ausschluss-Einstellungen (Abend 33)", () => {
   });
   it("dependencyReason: Sandbox einschalten ohne Sperre hat einen Grund, alles andere nicht", () => {
     const aus = { ...DEFAULT_SETTINGS, claudeExclusion: false };
-    expect(dependencyReason(aus, "claudeExclusionSandbox", true)).toBe("braucht die Sperre ausgeschlossener Dateien");
-    expect(dependencyReason(aus, "claudeExclusionSandbox", false)).toBeNull();
-    expect(dependencyReason(DEFAULT_SETTINGS, "claudeExclusionSandbox", true)).toBeNull();
-    expect(dependencyReason(DEFAULT_SETTINGS, "claudeExclusion", false)).toBeNull();
+    expect(grund(dependencyReason(aus, "claudeExclusionSandbox", true))).toBe("braucht die Sperre ausgeschlossener Dateien");
+    expect(grund(dependencyReason(aus, "claudeExclusionSandbox", false))).toBeNull();
+    expect(grund(dependencyReason(DEFAULT_SETTINGS, "claudeExclusionSandbox", true))).toBeNull();
+    expect(grund(dependencyReason(DEFAULT_SETTINGS, "claudeExclusion", false))).toBeNull();
   });
 });

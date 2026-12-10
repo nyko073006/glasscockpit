@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { listFilesRecursive, relativeToRoot, ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
 // Wächter der Diff-Ansicht (Abend 17): Das Cockpit schreibt nie eine Datei (Claude schreibt beim Annehmen selbst, gemessen),
 // Annehmen nur über den Knopf, ideDiff aus heißt keine Diff-Tools, Aufräumen bei Entladen, Ende der Verbindung, Einstellung aus.
@@ -43,7 +44,7 @@ describe("Annehmen nur über den Knopf", () => {
     expect(treffer).toEqual(["src/core/ide-diff.ts", "src/host/diff-view.ts"]);
     const view = read("src/host/diff-view.ts");
     expect(view.match(/"accepted"/g)).toHaveLength(1);
-    expect(view).toMatch(/text: "Annehmen"[^\n]*addEventListener\("click", \(\) => this\.deps\.decide\(id, "accepted"\)\)/);
+    expect(view).toMatch(/const accept = buttons\.createEl\("button", \{ text: t\["dialog.accept"\][^\n]*\n\s*accept\.addEventListener\("click", \(\) => this\.deps\.decide\(id, "accepted"\)\)/);
   });
   it("jede andere Beendigung endet als Ablehnen: Sitzungen lösen nur mit rejected auf, außer decide", () => {
     const code = noComments(read("src/core/diff-sessions.ts"));
@@ -65,20 +66,20 @@ describe("ideDiff aus: keine Diff-Tools", () => {
   });
   it("die Vorgabe ist aus, der Schalter steht im Abschnitt Terminal", () => {
     expect(read("src/core/constants.ts")).toMatch(/DEFAULT_IDE_DIFF = false;/);
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const terminal = tab.indexOf('this.group("Terminal", [');
     const field = tab.search(/this\.toggleField\(\s*"ideDiff", "Diffs in Obsidian zeigen"/);
     expect(field).toBeGreaterThan(terminal);
     expect(field).toBeLessThan(tab.indexOf('this.group("Benachrichtigung", ['));
   });
   it("die Beschreibung sagt, dass der Diff nur ohne Bypass kommt (Abnahme 06.10.2026)", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const field = tab.slice(tab.search(/this\.toggleField\(\s*"ideDiff"/), tab.indexOf('this.numberField("fontSize"'));
-    expect(field).toMatch(/Wirkt nur ohne Bypass/);
+    expect(field).toContain("Ist „Rechteabfragen überspringen“ eingeschaltet, zeigt Claude im Bypass-Modus keine Diffs.");
     expect(field).toMatch(/Shift\+Tab/);
   });
   it("ohne Brücke ist der Schalter gesperrt, und Umschalten der Brücke zeichnet die Seite neu (06.10.2026)", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const field = tab.slice(tab.search(/this\.toggleField\(\s*"ideDiff"/), tab.indexOf('this.numberField("fontSize"'));
     expect(field).toMatch(/\(\) => !this\.store\.settings\(\)\.ideBridge/);
     const bridge = tab.slice(tab.search(/this\.toggleField\(\s*"ideBridge"/), tab.search(/this\.toggleField\(\s*"ideDiff"/));
@@ -132,7 +133,7 @@ describe("Ansicht und Aufmerksamkeit", () => {
     expect(bridge).toMatch(/sessionForClient\(client, this\.deps\.sessions\(\), this\.parentOf\)/);
     expect(read("src/host/ide-diff.ts")).toMatch(/deps\.attention\(req\.clientId\)/);
     expect(read("src/main.ts")).toMatch(/attention: \(id\) => this\.viewsOf\(id\)\[0\]\?\.signalAttention\("question"\)/);
-    expect(read("src/host/terminal-view.ts")).toMatch(/signalAttention\(signal: AttentionSignal\): void \{\s*this\.onAttention\(signal\);/);
+    expect(read("src/host/terminal-view.ts")).toMatch(/signalAttention\(signal: AttentionSignal\): void \{\s*if \(this\.sessionId && isClaudeLike\(this\.deps\.record\(this\.sessionId\)\?\.kind\)\) this\.onAttention\(signal\);/);
   });
   it("close_tab und closeAllDiffTabs wirken nur auf die eigene Verbindung", () => {
     const ctl = read("src/host/ide-diff.ts");
@@ -165,7 +166,7 @@ describe("Ansicht und Aufmerksamkeit", () => {
 describe("Plattform in der IDE-Brücke (Abend 42)", () => {
   const bridge = read("src/host/ide-bridge.ts");
   it("main.ts reicht die Plattform an die Brücke", () => {
-    expect(read("src/main.ts")).toMatch(/new IdeBridge\(this, this\.app, \{\s+settings: [^\n]*\n\s+platform,/);
+    expect(read("src/main.ts")).toMatch(/new IdeBridge\(this, this\.app, \{\s+\.\.\.this\.dialogLanguage,\s+settings: [^\n]*\n\s+platform,/);
   });
   it("die Brücke reicht sie an Editor, Server und Diff-Ansicht", () => {
     expect(bridge).toMatch(/new IdeEditor\([^;]*deps\.platform\)/);

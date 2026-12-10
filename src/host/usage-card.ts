@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import type { ItemView } from "obsidian";
 import { USAGE_SNAPSHOT_FILE } from "../core/constants";
+import { texts, type Language } from "../core/i18n";
 import { Observable } from "../core/observable";
 import { expandHome } from "../core/settings";
 import { dropDeadFiveHour, parseUsageSnapshot, type TokenCounter, type UsageSnapshot, usageView } from "../core/usage";
@@ -8,13 +9,10 @@ import { hostPlatform } from "./host-platform";
 import { readSnapshotFile, type SnapshotRead } from "./usage-fs";
 
 export interface UsageCardDeps {
+  uiLanguage: () => Language;
   /** Der Zähler gehört dem Plugin; die Karte zeigt nur seinen Stand. */
   counter: TokenCounter;
 }
-
-export const NO_SNAPSHOT_TEXT = "Noch kein Stand. Die Statuszeile schreibt ihn nach der ersten Antwort.";
-
-const de = (n: number) => n.toLocaleString("de-DE");
 
 /**
  * Karte „Usage“: Limits aus dem Schnappschuss der Statuszeile, Output-Tokens von heute vom Zähler des Plugins.
@@ -39,7 +37,7 @@ export class UsageCard {
   }
 
   start(): void {
-    this.render();
+    this.redraw();
     this.unsubscribe = this.deps.counter.subscribe(() => void this.refresh());
     void this.refresh();
     void this.deps.counter.requestRun();
@@ -57,34 +55,37 @@ export class UsageCard {
     if (gen !== this.generation) return;
     this.snapshot = snapshot;
     this.data.set(snapshot.kind === "ok" ? parseUsageSnapshot(snapshot.text) : null);
-    this.render();
+    this.redraw();
   }
 
-  private render(): void {
+  redraw(): void {
+    const lang = this.deps.uiLanguage();
+    const t = texts(lang);
+    const number = (n: number) => n.toLocaleString(lang === "de" ? "de-DE" : "en-US");
     const el = this.el;
     el.empty();
     const head = el.createDiv({ cls: "cockpit-card-head cockpit-usage-head" });
-    head.createSpan({ text: "Usage", cls: "cockpit-card-title" });
+    head.createSpan({ text: t["usage.title"], cls: "cockpit-card-title" });
     const date = head.createSpan({ cls: "cockpit-card-date" });
     const body = el.createDiv({ cls: "cockpit-card-body cockpit-usage" });
 
     const snap = this.snapshot;
     if (snap === null) {
-      body.createDiv({ text: "Wird gelesen ...", cls: "cockpit-hint" });
+      body.createDiv({ text: t["usage.loading"], cls: "cockpit-hint" });
     } else if (snap.kind === "missing") {
-      body.createDiv({ text: NO_SNAPSHOT_TEXT, cls: "cockpit-hint" });
+      body.createDiv({ text: t["usage.missing"], cls: "cockpit-hint" });
     } else if (snap.kind === "error") {
-      body.createDiv({ text: `Schnappschuss nicht lesbar: ${snap.message}`, cls: "cockpit-hint cockpit-usage-error" });
+      body.createDiv({ text: t["usage.readFailed"](snap.message), cls: "cockpit-hint cockpit-usage-error" });
     } else {
       const parsed = parseUsageSnapshot(snap.text);
       if (parsed === null) {
-        body.createDiv({ text: "Schnappschuss nicht lesbar: kein gültiges JSON", cls: "cockpit-hint cockpit-usage-error" });
+        body.createDiv({ text: t["usage.readFailed"](t["usage.invalidJson"]), cls: "cockpit-hint cockpit-usage-error" });
       } else {
         const now = Date.now();
         // Nachtrag 44a: abgelaufenes 5h-Fenster ohne Nachfolger zeigt keine Zeile
-        const view = usageView(dropDeadFiveHour(parsed, now).snapshot, now);
-        date.setText(`Stand ${view.ageText}`);
-        if (view.rows.length === 0) body.createDiv({ text: "Keine Limits im Schnappschuss.", cls: "cockpit-hint" });
+        const view = usageView(dropDeadFiveHour(parsed, now).snapshot, now, t);
+        date.setText(t["usage.updated"](view.ageText));
+        if (view.rows.length === 0) body.createDiv({ text: t["usage.noLimits"], cls: "cockpit-hint" });
         for (const row of view.rows) {
           const line = body.createDiv({ cls: "cockpit-usage-row" });
           line.createSpan({ text: row.label, cls: "cockpit-usage-label" });
@@ -97,13 +98,13 @@ export class UsageCard {
       }
     }
 
-    const t = this.deps.counter.state();
+    const tokens = this.deps.counter.state();
     const tokenLine = body.createDiv({ cls: "cockpit-usage-tokens" });
-    if (t.kind === "loading") tokenLine.setText("Output-Tokens heute: werden gelesen ...");
-    else if (t.kind === "error") tokenLine.setText(`Output-Tokens heute: Transkripte nicht lesbar (${t.message})`);
+    if (tokens.kind === "loading") tokenLine.setText(t["usage.tokensLoading"]);
+    else if (tokens.kind === "error") tokenLine.setText(t["usage.tokensFailed"](tokens.message));
     else {
-      tokenLine.setText(`Output-Tokens heute: ${de(t.count.tokens)}`);
-      body.createDiv({ text: `Übersprungene Zeilen: ${de(t.count.skipped)} von ${de(t.count.lines)}`, cls: "cockpit-hint cockpit-usage-skipped" });
+      tokenLine.setText(t["usage.tokens"](number(tokens.count.tokens)));
+      body.createDiv({ text: t["usage.skipped"](number(tokens.count.skipped), number(tokens.count.lines)), cls: "cockpit-hint cockpit-usage-skipped" });
     }
   }
 }

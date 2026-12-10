@@ -7,8 +7,10 @@
  * Die Polygone stehen in Prozent der jeweiligen Fläche (ihrer Umrandung) und schneiden den Inhalt
  * passend zu den schrägen Flächen zu; gemessen aus der grauen Maske (Deckung der Polygone mit der Maske über 98 %, Ausnahme die Fläche handoff mit 0,9747).
  */
+import { texts, type Language } from "./i18n";
+import type { Texts } from "./texts/en";
 import type { CockpitFeed } from "./cockpit-feed";
-import { type HandoffCheck, NO_SESSION_CHECK } from "./handoff-check";
+import { type HandoffCheck, noSessionCheck, evaluateHandoffCheck } from "./handoff-check";
 import { formatCount, topRepos } from "./day-stats";
 import { EFFORT_STEPS, RADAR_SLOTS } from "./constants";
 import type { EffortStep } from "./effort";
@@ -17,10 +19,10 @@ import { type GitStatus, countRepos, repoNeedsAttention } from "./git-status";
 import type { PullSnapshot } from "./pull-state";
 import { type ResearchCache, newIds, parseSearches, pruneSections } from "./research";
 import type { CockpitCrop } from "./settings";
-import { type RadarLamp, lampOf, radarRows } from "./session-radar";
+import { type RadarLamp, radarRows } from "./session-radar";
 import { displayText } from "./tasks";
 import { dropDeadFiveHour, type UsageSnapshot, usageView } from "./usage";
-import { UNSET_SETTING_LABEL, UNSET_SHORT, UNSET_TEXT, isUnset, radarShorts, unsetHint } from "./unset";
+import { isUnset, radarShorts, unsetHint } from "./unset";
 import { indexAgeDays, indexStale, localDayKey } from "./vault-state";
 
 export const IMAGE_W = 1536;
@@ -164,34 +166,15 @@ export const FIELDS: readonly FieldGeometry[] = [
 ];
 
 /** Namen der neuen Flächen für Zoom-Titel und Beschriftung. */
-export const FIELD_TITLES: Record<FieldId, string> = {
-  radar: "Sitzungen",
-  focus: "Tagesfokus",
-  gaugeLeft: "Kontext",
-  gaugeRight: "Tokens heute",
-  vault: "Vault",
-  repos: "Repos",
-  radars: "Radare",
-  effort: "Effort",
-  telegram: "Telegram",
-  sound: "Ton",
-  loc: "LOC heute",
-  commits: "Commits heute",
-  handoff: "Übergabe",
-  newSession: "Neue Sitzung",
-};
+export function fieldTitle(id: FieldId, t: Texts): string {
+  if (id === "newSession") return t["command.new-session"];
+  return t[`cockpit.field.${id}`];
+}
 
 /** Namen der Flächen für Zoom-Titel und Beschriftung. */
-export const PANEL_TITLES: Record<PanelId, string> = {
-  briefing: "Briefing",
-  usage: "Usage",
-  tasks: "Heute",
-  research: "Research",
-  system: "System",
-  "lamp-pull": "Pull",
-  week: "Woche",
-  warnings: "Warnungen",
-};
+export function panelTitle(id: PanelId, t: Texts): string {
+  return t[`cockpit.panel.${id}`];
+}
 
 export function polygonCss(points: readonly Point[]): string {
   return `polygon(${points.map(([x, y]) => `${x}% ${y}%`).join(", ")})`;
@@ -257,11 +240,14 @@ export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
-/** JJJJ-MM-TT wird TT.MM.; alles andere bleibt. */
-export function shortDate(day: string): string {
+/** Kurzes Datum auf dem Instrument, bei anderen Eingaben bleibt der Text unverändert. */
+export function shortDate(day: string, lang: Language = "de"): string {
   const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(day);
-  return m ? `${m[2]}.${m[1]}.` : day;
+  if (!m) return day;
+  return lang === "de" ? `${m[2]}.${m[1]}.` : `${m[1]}/${m[2]}`;
 }
+
+const percentText = (n: number, lang: Language): string => lang === "de" ? `${n} %` : `${n}%`;
 
 const remainingClock = (sec: number): string => {
   const min = Math.floor(sec / 60);
@@ -269,83 +255,84 @@ const remainingClock = (sec: number): string => {
 };
 
 /** Restzeit der Woche kurz für den schmalen Balken: ab einem Tag „3 T 4 Std“, darunter wie die 5h-Uhr „h:mm“. */
-const weekClock = (sec: number): string => {
+const weekClock = (sec: number, t: Texts): string => {
   if (sec < 86400) return remainingClock(sec);
   const std = Math.floor(sec / 3600);
-  return `${Math.floor(std / 24)} T ${std % 24} Std`;
+  return t["cockpit.weekClock"](String(Math.floor(std / 24)), String(std % 24));
 };
 
 const plain = (big: string, lines: string[], tone: Tone = "plain"): Instrument => ({ big, lines, tone });
 /** Voller Hinweis für „aus“ bei leerem Briefing-Ordner (Tooltip). */
-const unsetBriefingsHint = (): string => `${UNSET_TEXT}: Einstellung „${UNSET_SETTING_LABEL.briefingsDir}“`;
-const loading = (): Instrument => plain("…", ["wird gelesen"], "gray");
+const unsetBriefingsHint = (t: Texts): string => t["dashboard.pull.unset"](t["dashboard.unset"], t["settings.briefingsDir.name"]);
+const loading = (t: Texts): Instrument => plain("…", [t["cockpit.reading"]], "gray");
 
 /** Nur das Datum (die Inhalte zeigt der Tagesfokus); gelb, wenn es nicht von heute ist, das Briefing also nicht frisch. */
-function briefingValues(b: BriefingInput | null, now: number): Instrument {
-  if (b === null) return loading();
-  if (b.kind === "unset") return { ...plain(UNSET_SHORT, [], "gray"), hint: unsetBriefingsHint() };
-  if (b.kind === "missing") return plain("–", ["Ordner fehlt"], "gray");
-  if (b.date === null) return plain("–", ["keine Briefings"], "gray");
-  return plain(shortDate(b.date), [], b.date === localDayKey(now) ? "plain" : "yellow");
+function briefingValues(b: BriefingInput | null, now: number, lang: Language, t: Texts): Instrument {
+  if (b === null) return loading(t);
+  if (b.kind === "unset") return { ...plain(t["dashboard.unsetShort"], [], "gray"), hint: unsetBriefingsHint(t) };
+  if (b.kind === "missing") return plain("–", [t["cockpit.folderMissing"]], "gray");
+  if (b.date === null) return plain("–", [t["cockpit.noBriefings"]], "gray");
+  return plain(shortDate(b.date, lang), [], b.date === localDayKey(now) ? "plain" : "yellow");
 }
 
 /** Nur das 5h-Fenster: Prozent groß als Ampel und die Restzeit. Die Woche zeigt der Balken, die Tokens heute der OUT-Ring. */
-function usageValues(u: CockpitInputs["usage"], now: number): Instrument {
+function usageValues(u: CockpitInputs["usage"], now: number, t: Texts, lang: Language): Instrument {
   const gray = (line: string) => plain("–", [line], "gray");
-  if (u.snapshot === null) return gray("kein Stand");
+  if (u.snapshot === null) return gray(t["cockpit.noData"]);
   const live = dropDeadFiveHour(u.snapshot, now);
-  const five = usageView(live.snapshot, now).rows.find((r) => r.key === "five_hour");
+  const five = usageView(live.snapshot, now, t).rows.find((r) => r.key === "five_hour");
   // Nachtrag 44a: abgelaufenes 5h-Fenster ohne Nachfolger heißt, der Plan hat keins
-  if (five === undefined) return gray(live.noFiveHour ? "kein 5h-Limit" : "kein 5h-Stand");
-  if (five.expired || five.percent === null) return gray("zurückgesetzt");
-  return plain(`${five.percent} %`, [`noch ${remainingClock(five.remainingSec ?? 0)}`], ampel(five.percent));
+  if (five === undefined) return gray(live.noFiveHour ? t["cockpit.noFiveHourLimit"] : t["cockpit.noFiveHourData"]);
+  if (five.expired || five.percent === null) return gray(t["cockpit.reset"]);
+  return plain(percentText(five.percent, lang), [t["cockpit.remaining"](remainingClock(five.remainingSec ?? 0))], ampel(five.percent));
 }
 
 /** Wochenlimit als Zahl, Restzeit und Balken; ohne Stand grau und leer. */
-function weekValues(u: CockpitInputs["usage"], now: number): Instrument {
+function weekValues(u: CockpitInputs["usage"], now: number, t: Texts, lang: Language): Instrument {
   const empty = (line: string): Instrument => ({ big: "–", lines: [line], tone: "gray", bar: 0 });
-  if (u.snapshot === null) return empty("kein Stand");
-  const row = usageView(dropDeadFiveHour(u.snapshot, now).snapshot, now).rows.find((r) => r.key === "seven_day");
-  if (row === undefined) return empty("kein Wochenstand");
-  if (row.expired || row.percent === null) return empty("zurückgesetzt");
-  return { big: `${row.percent} %`, lines: [`Reset ${weekClock(row.remainingSec ?? 0)}`], tone: ampel(row.percent), bar: row.percent };
+  if (u.snapshot === null) return empty(t["cockpit.noData"]);
+  const row = usageView(dropDeadFiveHour(u.snapshot, now).snapshot, now, t).rows.find((r) => r.key === "seven_day");
+  if (row === undefined) return empty(t["cockpit.noWeekData"]);
+  if (row.expired || row.percent === null) return empty(t["cockpit.reset"]);
+  return { big: percentText(row.percent, lang), lines: [t["cockpit.weekReset"](weekClock(row.remainingSec ?? 0, t))], tone: ampel(row.percent), bar: row.percent };
 }
 
-const WARN_WINDOWS: ReadonlyArray<[string, string]> = [["five_hour", "5h"], ["seven_day", "Woche"]];
+const WARN_WINDOWS = ["five_hour", "seven_day"] as const;
 
 /**
  * Fenster ab der gelben Schwelle der Ampel (nicht doppelt festgelegt); der schlimmste Ton gewinnt. Kritisch (rot): „!“ als big.
  * Die Zeile nennt die Folge („5h knapp“), nicht die Prozent: Die Zahlen stehen im Zoom, in der Usage-Karte.
  */
-function warningValues(u: CockpitInputs["usage"], now: number): Instrument {
-  if (u.snapshot === null) return plain("", ["kein Stand"], "gray");
-  const rows = usageView(dropDeadFiveHour(u.snapshot, now).snapshot, now).rows;
+function warningValues(u: CockpitInputs["usage"], now: number, t: Texts): Instrument {
+  if (u.snapshot === null) return plain("", [t["cockpit.noData"]], "gray");
+  const rows = usageView(dropDeadFiveHour(u.snapshot, now).snapshot, now, t).rows;
   const lines: string[] = [];
   let tone: Tone = "green";
-  for (const [key, short] of WARN_WINDOWS) {
+  for (const key of WARN_WINDOWS) {
+    const short = key === "five_hour" ? "5h" : t["cockpit.panel.week"];
     const row = rows.find((r) => r.key === key);
     if (row === undefined || row.expired || row.percent === null) continue;
     const a = ampel(row.percent);
     if (a === "green") continue;
-    lines.push(`${short} knapp`);
+    lines.push(t["cockpit.nearLimit"](short));
     if (a === "red" || tone === "green") tone = a;
   }
-  return lines.length === 0 ? plain("", ["keine"], "green") : plain(tone === "red" ? "!" : "", lines, tone);
+  return lines.length === 0 ? plain("", [t["cockpit.none"]], "green") : plain(tone === "red" ? "!" : "", lines, tone);
 }
 
-function tasksValues(t: TasksInput | null): Instrument {
-  if (t === null) return loading();
+function tasksValues(tasks: TasksInput | null, t: Texts): Instrument {
+  if (tasks === null) return loading(t);
   // „fehlt“ nur, wenn auch Briefing und Erinnerungen nichts liefern; sonst zählen ihre Punkte.
-  if (t.tasksMissing && t.total === 0) return { ...plain("–", ["fehlt"], "gray"), hint: "Aufgabenliste fehlt" };
-  if (t.open.length === 0) return plain("0", [t.total === 0 ? "keine Aufgaben" : "alles erledigt"]);
-  return plain(String(t.open.length), t.open.slice(0, LIST_MAX).map((text) => clip(displayText(text), LINE_MAX)));
+  if (tasks.tasksMissing && tasks.total === 0) return { ...plain("–", [t["cockpit.missing"]], "gray"), hint: t["cockpit.tasksMissing"] };
+  if (tasks.open.length === 0) return plain("0", [tasks.total === 0 ? t["cockpit.noTasks"] : t["cockpit.tasksDone"]]);
+  return plain(String(tasks.open.length), tasks.open.slice(0, LIST_MAX).map((text) => clip(displayText(text), LINE_MAX)));
 }
 
-function researchValues(c: ResearchCache | null): Instrument {
-  if (c === null) return loading();
-  if (c.sections.length === 0) return plain("–", ["kein Stand"], "gray");
+function researchValues(c: ResearchCache | null, t: Texts): Instrument {
+  if (c === null) return loading(t);
+  if (c.sections.length === 0) return plain("–", [t["cockpit.noData"]], "gray");
   const fresh = newIds(c);
-  if (fresh.size === 0) return plain("0", ["nichts neu"]);
+  if (fresh.size === 0) return plain("0", [t["cockpit.nothingNew"]]);
   const names: string[] = [];
   const taken = new Set<number>();
   for (const s of c.sections) {
@@ -361,27 +348,28 @@ function researchValues(c: ResearchCache | null): Instrument {
 const clockOf = (s: PullSnapshot, clock: (ms: number) => string): string => (s.at === null ? "" : clock(s.at));
 
 /** Pull-Zustand mit Zeit; die Zahl der Sitzungen zeigt der Radar. */
-function systemValues(pull: PullSnapshot, clock: (ms: number) => string): { instrument: Instrument; lamp: Ampel } {
+function systemValues(pull: PullSnapshot, clock: (ms: number) => string, t: Texts): { instrument: Instrument; lamp: Ampel } {
   switch (pull.status) {
     case "ok": return { instrument: plain("OK", [`Pull ${clockOf(pull, clock)}`], "green"), lamp: "green" };
-    case "error": return { instrument: plain("FEHLER", [`Pull ${clockOf(pull, clock)}`], "red"), lamp: "red" };
-    case "running": return { instrument: plain("…", ["pullt"], "gray"), lamp: "gray" };
-    case "no-repo": return { instrument: plain("KEIN REPO", [], "gray"), lamp: "gray" };
-    case "unset": return { instrument: { ...plain(UNSET_SHORT, [], "gray"), hint: unsetBriefingsHint() }, lamp: "gray" };
-    case "idle": return { instrument: plain("–", ["noch nicht gepullt"], "gray"), lamp: "gray" };
+    case "error": return { instrument: plain(t["cockpit.error"], [`Pull ${clockOf(pull, clock)}`], "red"), lamp: "red" };
+    case "running": return { instrument: plain("…", [t["cockpit.pulling"]], "gray"), lamp: "gray" };
+    case "no-repo": return { instrument: plain(t["cockpit.noRepo"], [], "gray"), lamp: "gray" };
+    case "unset": return { instrument: { ...plain(t["dashboard.unsetShort"], [], "gray"), hint: unsetBriefingsHint(t) }, lamp: "gray" };
+    case "idle": return { instrument: plain("–", [t["cockpit.neverPulled"]], "gray"), lamp: "gray" };
   }
 }
 
 /** Werte aller Instrumente. `clock` formatiert die Pull-Zeit (Zeitzone und Sprache gehören dem Aufrufer). */
-export function panelValues(i: CockpitInputs, clock: (ms: number) => string): PanelValues {
-  const system = systemValues(i.pull, clock);
+export function panelValues(i: CockpitInputs, clock: (ms: number) => string, lang: Language = "de"): PanelValues {
+  const t = texts(lang);
+  const system = systemValues(i.pull, clock, t);
   return {
-    briefing: briefingValues(i.briefing, i.now),
-    usage: usageValues(i.usage, i.now),
-    week: weekValues(i.usage, i.now),
-    warnings: warningValues(i.usage, i.now),
-    tasks: tasksValues(i.tasks),
-    research: researchValues(i.research),
+    briefing: briefingValues(i.briefing, i.now, lang, t),
+    usage: usageValues(i.usage, i.now, t, lang),
+    week: weekValues(i.usage, i.now, t, lang),
+    warnings: warningValues(i.usage, i.now, t),
+    tasks: tasksValues(i.tasks, t),
+    research: researchValues(i.research, t),
     system: system.instrument,
     lampPull: system.lamp,
   };
@@ -408,6 +396,7 @@ export interface RadarLampValue { id: string; label: string; short: string; tone
 /** LOC oder Commits heute: große Zahl („–“ ohne Daten) und Tooltip mit den stärksten Repos. */
 export interface DayField { big: string; tooltip: string; hint?: string }
 export interface FieldValues {
+  claudeControls: boolean;
   radar: { rows: RadarLine[]; more: string | null; sessions: SessionDetail[] };
   focus: string[];
   /** Briefing-Ordner nicht eingerichtet: welche Einstellung fehlt, sonst null. */
@@ -424,7 +413,7 @@ export interface FieldValues {
   sound: { on: boolean };
   loc: DayField;
   commits: DayField;
-  /** Übergabe-Lampe: Check der aktiven Sitzung, ohne Sitzung `NO_SESSION_CHECK`. */
+  /** Übergabe-Lampe: Check der aktiven Sitzung, ohne Sitzung mit grauer Lampe. */
   handoff: HandoffCheck;
   /** Feld „Neue Sitzung“: `hint` = „<n> offen“ (offene Handoffs), leer bei 0. */
   newSession: { hint: string };
@@ -434,61 +423,56 @@ export type FieldSettings = { contextWarn: number; contextHandoff: number; token
 const FOCUS_LINES = 2;
 /** Zwei Punkte à etwa 120 Zeichen passen auf die Fokus-Tafel (umbrechend); erst darüber Auslassung. */
 const FOCUS_MAX = 160;
-export const LAMP_TEXT: Record<RadarLamp, string> = {
-  busy: "arbeitet", question: "wartet auf dich", unseen: "fertig, ungesehen", idle: "ruht", dead: "beendet",
-};
-
-const num = (n: number): string => n.toLocaleString("de-DE");
 
 /** „vor 5 Min.“; weniger als eine Minute (oder Zukunft) „gerade eben“. */
-export function ageText(ms: number): string {
+export function ageText(ms: number, t: Texts = texts("de")): string {
   const min = Math.floor(ms / 60_000);
-  if (min < 1) return "gerade eben";
-  if (min < 60) return `vor ${min} Min.`;
+  if (min < 1) return t["cockpit.justNow"];
+  if (min < 60) return t["cockpit.minutesAgo"](String(min));
   const h = Math.floor(min / 60);
-  if (h < 24) return `vor ${h} Std.`;
-  return `vor ${Math.floor(h / 24)} T`;
+  if (h < 24) return t["cockpit.hoursAgo"](String(h));
+  return t["cockpit.daysAgo"](String(Math.floor(h / 24)));
 }
 
-function contextRing(feed: CockpitFeed, s: FieldSettings, now: number): RingValue {
+function contextRing(feed: CockpitFeed, s: FieldSettings, now: number, t: Texts, num: (n: number) => string): RingValue {
   const file = feed.active?.file ?? null;
   if (feed.active === null || file === null) {
-    return { fill: 0, tone: "gray", tooltip: "Kontext: kein Stand", pulse: false, lines: ["Kein Stand der aktiven Sitzung."] };
+    return { fill: 0, tone: "gray", tooltip: t["cockpit.contextNoData"], pulse: false, lines: [t["cockpit.sessionNoData"]] };
   }
   const tone = contextLevel(file.contextTokens, s.contextWarn, s.contextHandoff);
   return {
     fill: ringFill(file.contextTokens, s.contextHandoff),
     tone,
-    tooltip: `Kontext: ${num(file.contextTokens)} Tokens (${feed.active.name})`,
+    tooltip: t["cockpit.context"](num(file.contextTokens), feed.active.name),
     pulse: tone === "red",
     lines: [
-      `Aktuell: ${num(file.contextTokens)} Tokens`,
-      `Gelb ab ${num(s.contextWarn)}, rot ab ${num(s.contextHandoff)}`,
-      `Sitzung: ${feed.active.name}`,
-      `Stand der Datei: ${ageText(now - file.writtenAt * 1000)}`,
+      t["cockpit.currentTokens"](num(file.contextTokens)),
+      t["cockpit.contextLevels"](num(s.contextWarn), num(s.contextHandoff)),
+      t["cockpit.session"](feed.active.name),
+      t["cockpit.fileAge"](ageText(now - file.writtenAt * 1000, t)),
     ],
   };
 }
 
 /** Voller Ring bei p90 (nicht beim Median), damit gelb und grün im Ring sichtbar bleiben; ab p90 läuft der Regenbogen. */
-function tokensRing(feed: CockpitFeed, s: FieldSettings, now: number): RingValue {
-  const t = feed.tokensToday;
-  if (t === null) return { fill: 0, tone: "gray", tooltip: "Tokens heute: kein Stand", pulse: false, lines: ["Kein Stand des Tageszählers."] };
+function tokensRing(feed: CockpitFeed, s: FieldSettings, now: number, t: Texts, num: (n: number) => string): RingValue {
+  const count = feed.tokensToday;
+  if (count === null) return { fill: 0, tone: "gray", tooltip: t["cockpit.tokensNoData"], pulse: false, lines: [t["cockpit.counterNoData"]] };
   return {
-    fill: ringFill(t.tokens, s.tokensDayP90),
-    tone: tokensLevel(t.tokens, s.tokensDayMedian, s.tokensDayP90),
-    tooltip: `Tokens heute: ${num(t.tokens)} Output-Tokens`,
+    fill: ringFill(count.tokens, s.tokensDayP90),
+    tone: tokensLevel(count.tokens, s.tokensDayMedian, s.tokensDayP90),
+    tooltip: t["cockpit.outputToday"](num(count.tokens)),
     pulse: false,
     lines: [
-      `Heute: ${num(t.tokens)} Output-Tokens`,
-      `Gelb unter Mediantag ${num(s.tokensDayMedian)}, grün ab Median, Regenbogen ab p90 ${num(s.tokensDayP90)}`,
-      `Stand: ${ageText(now - t.asOf)}`,
+      t["cockpit.outputCount"](num(count.tokens)),
+      t["cockpit.outputLevels"](num(s.tokensDayMedian), num(s.tokensDayP90)),
+      t["cockpit.updated"](ageText(now - count.asOf, t)),
     ],
   };
 }
 
-function vaultValues(v: CockpitFeed["vault"], unset: CockpitFeed["unset"], s: FieldSettings, now: number): FieldValues["vault"] {
-  const missing = (label: string, key: "inboxDir" | "indexFile" | "dailyDir"): VaultLine => ({ label, value: UNSET_SHORT, tone: "gray", hint: unsetHint(key) });
+function vaultValues(v: CockpitFeed["vault"], unset: CockpitFeed["unset"], s: FieldSettings, now: number, t: Texts): FieldValues["vault"] {
+  const missing = (label: string, key: "inboxDir" | "indexFile" | "dailyDir"): VaultLine => ({ label, value: t["dashboard.unsetShort"], tone: "gray", hint: unsetHint(key, t) });
   const inbox: VaultLine = unset.inbox ? missing("Inbox", "inboxDir")
     : v === null ? { label: "Inbox", value: "–", tone: "gray" } : { label: "Inbox", value: String(v.inbox.length), tone: "plain" };
   let index: VaultLine;
@@ -497,90 +481,91 @@ function vaultValues(v: CockpitFeed["vault"], unset: CockpitFeed["unset"], s: Fi
   else if (v.indexGeneratedAt === null) index = { label: "Index", value: "?", tone: "gray" };
   else {
     const age = indexAgeDays(new Date(v.indexGeneratedAt), new Date(now));
-    index = { label: "Index", value: age === 0 ? "heute" : `${age} T`, tone: indexStale(age, s.lintAfterDays) ? "yellow" : "plain" };
+    index = { label: "Index", value: age === 0 ? t["cockpit.today"] : t["cockpit.daysShort"](String(age)), tone: indexStale(age, s.lintAfterDays) ? "yellow" : "plain" };
   }
   const daily: VaultLine = unset.daily ? missing("Daily", "dailyDir")
-    : v === null ? { label: "Daily", value: "–", tone: "gray" } : { label: "Daily", value: v.dailyToday ? "ja" : "nein", tone: v.dailyToday ? "green" : "gray" };
+    : v === null ? { label: "Daily", value: "–", tone: "gray" } : { label: "Daily", value: v.dailyToday ? t["cockpit.yes"] : t["cockpit.no"], tone: v.dailyToday ? "green" : "gray" };
   return { lines: [inbox, index, daily], inbox: v === null || unset.inbox ? [] : [...v.inbox], lint: !isUnset(s.lintCommand) };
 }
 
-function repoState(s: GitStatus | null): { state: string; tone: Ampel; rank: number } {
-  if (s === null) return { state: "unbekannt", tone: "gray", rank: 2 };
-  if (!repoNeedsAttention(s)) return { state: s.noUpstream ? "sauber, kein Upstream" : "sauber", tone: "green", rank: 1 };
+function repoState(s: GitStatus | null, t: Texts): { state: string; tone: Ampel; rank: number } {
+  if (s === null) return { state: t["cockpit.unknown"], tone: "gray", rank: 2 };
+  if (!repoNeedsAttention(s)) return { state: s.noUpstream ? t["cockpit.cleanNoUpstream"] : t["cockpit.clean"], tone: "green", rank: 1 };
   const parts: string[] = [];
-  if (s.dirty) parts.push("geändert");
-  if (s.ahead > 0) parts.push(`${s.ahead} ${s.ahead === 1 ? "Commit" : "Commits"} ohne Push`);
+  if (s.dirty) parts.push(t["cockpit.changed"]);
+  if (s.ahead > 0) parts.push(t["cockpit.unpushed"](String(s.ahead), s.ahead === 1 ? t["cockpit.commit"] : t["cockpit.commits"]));
   return { state: parts.join(", "), tone: "yellow", rank: 0 };
 }
 
-function reposValues(repos: CockpitFeed["repos"], unset: boolean): FieldValues["repos"] {
-  if (unset) return { big: UNSET_SHORT, tone: "gray", list: [], hint: unsetHint("projectsRoot") };
+function reposValues(repos: CockpitFeed["repos"], unset: boolean, t: Texts): FieldValues["repos"] {
+  if (unset) return { big: t["dashboard.unsetShort"], tone: "gray", list: [], hint: unsetHint("projectsRoot", t) };
   if (repos === null || repos.length === 0) return { big: "–", tone: "gray", list: [] };
   const c = countRepos(repos.map((r) => r.status));
   const list = repos
-    .map((r) => ({ name: r.name, ...repoState(r.status) }))
+    .map((r) => ({ name: r.name, ...repoState(r.status, t) }))
     .sort((a, b) => a.rank - b.rank)
     .map(({ name, state, tone }) => ({ name, state, tone }));
   if (c.unknown === c.total) return { big: "–", tone: "gray", list };
   return { big: String(c.attention), tone: c.attention >= 1 ? "yellow" : c.unknown > 0 ? "gray" : "green", list };
 }
 
-function dayField(day: CockpitFeed["day"], key: "loc" | "commits", unset: boolean): DayField {
-  if (unset) return { big: UNSET_SHORT, tooltip: unsetHint("projectsRoot"), hint: unsetHint("projectsRoot") };
-  if (day === null) return { big: "–", tooltip: "Noch keine Abfrage." };
+function dayField(day: CockpitFeed["day"], key: "loc" | "commits", unset: boolean, t: Texts, lang: Language): DayField {
+  if (unset) return { big: t["dashboard.unsetShort"], tooltip: unsetHint("projectsRoot", t), hint: unsetHint("projectsRoot", t) };
+  if (day === null) return { big: "–", tooltip: t["cockpit.noQuery"] };
   const lines = topRepos(day.repos, key);
-  return { big: formatCount(day[key]), tooltip: lines.length === 0 ? "Heute noch keine Commits." : lines.join("\n") };
+  return { big: formatCount(day[key], lang), tooltip: lines.length === 0 ? t["cockpit.noCommits"] : lines.join("\n") };
 }
 
-const RADAR_TEXT: Record<"green" | "gray" | "red", string> = {
-  green: "heute geschrieben", gray: "heute nicht geschrieben", red: "state.json fehlt oder ist kaputt",
-};
 
 /** Lampen aus der Liste des Feeds, höchstens RADAR_SLOTS; „unset“ (leerer Pfad) ist grau und sagt, welche Einstellung fehlt. */
-function radarValues(radars: CockpitFeed["radars"]): FieldValues["radars"] {
+function radarValues(radars: CockpitFeed["radars"], t: Texts): FieldValues["radars"] {
   const shown = radars.slice(0, RADAR_SLOTS);
   const shorts = radarShorts(shown.map((r) => r.name));
   const lamps = shown.map((r, i): RadarLampValue => {
     const base = { id: `radar${i}`, label: r.name, short: shorts[i] };
-    if (r.lamp === "unset") return { ...base, tone: "gray", text: `${UNSET_TEXT}: Einstellung „Radare“` };
-    return { ...base, tone: r.lamp, text: RADAR_TEXT[r.lamp] };
+    if (r.lamp === "unset") return { ...base, tone: "gray", text: t["dashboard.pull.unset"](t["dashboard.unset"], t["settings.group.radars"]) };
+    return { ...base, tone: r.lamp, text: t[`cockpit.radar.${r.lamp}`] };
   });
-  return { lamps, hint: lamps.length === 0 ? unsetHint("radars") : null };
+  return { lamps, hint: lamps.length === 0 ? unsetHint("radars", t) : null };
 }
 
 /** Effort-Liste auf dem Bildschirm wie ein Schubhebel: max oben, aus unten (Abnahme 19b, 07.10.2026). EFFORT_STEPS bleibt aufsteigend. */
 const EFFORT_LIST: readonly EffortStep[] = [...EFFORT_STEPS].reverse();
 
 /** Werte der Flächen aus dem Feed; `now` in ms. */
-export function fieldValues(feed: CockpitFeed, settings: FieldSettings, now: number): FieldValues {
+export function fieldValues(feed: CockpitFeed, settings: FieldSettings, now: number, lang: Language = "de"): FieldValues {
+  const t = texts(lang);
+  const num = (n: number) => n.toLocaleString(lang);
   const top = radarRows(feed.sessions);
   const ordered = radarRows(feed.sessions, feed.sessions.length).rows;
   const byId = new Map(feed.sessions.map((x) => [x.id, x]));
+  const vault = vaultValues(feed.vault, feed.unset, settings, now, t);
   return {
+    claudeControls: feed.claudeControls !== false,
     radar: {
       rows: top.rows,
       more: top.more > 0 ? `+${top.more}` : null,
       sessions: ordered.map((r) => {
         const input = byId.get(r.id)!;
         return {
-          id: r.id, name: input.name, cwd: input.cwd, lamp: lampOf(input), lampText: LAMP_TEXT[lampOf(input)],
-          ageText: input.signalAt === null ? null : ageText(now - input.signalAt),
+          id: r.id, name: input.name, cwd: input.cwd, lamp: r.lamp, lampText: t[`cockpit.lamp.${r.lamp}`],
+          ageText: input.signalAt === null ? null : ageText(now - input.signalAt, t),
         };
       }),
     },
     focus: feed.unset.briefings ? [] : feed.focus.slice(0, FOCUS_LINES).map((l) => clip(l, FOCUS_MAX)),
-    focusHint: feed.unset.briefings ? unsetHint("briefingsDir") : null,
-    gaugeLeft: contextRing(feed, settings, now),
-    gaugeRight: tokensRing(feed, settings, now),
-    vault: vaultValues(feed.vault, feed.unset, settings, now),
-    repos: reposValues(feed.repos, feed.unset.projects),
-    radars: radarValues(feed.radars),
+    focusHint: feed.unset.briefings ? unsetHint("briefingsDir", t) : null,
+    gaugeLeft: contextRing(feed, settings, now, t, num),
+    gaugeRight: tokensRing(feed, settings, now, t, num),
+    vault: { ...vault, lint: feed.claudeControls !== false && vault.lint },
+    repos: reposValues(feed.repos, feed.unset.projects, t),
+    radars: radarValues(feed.radars, t),
     effort: { step: feed.effort, steps: EFFORT_LIST },
     telegram: { on: feed.telegramOn },
     sound: { on: feed.soundOn },
-    loc: dayField(feed.day, "loc", feed.unset.projects),
-    commits: dayField(feed.day, "commits", feed.unset.projects),
-    handoff: feed.handoffCheck ?? NO_SESSION_CHECK,
-    newSession: { hint: feed.handoffs.length > 0 ? `${feed.handoffs.length} offen` : "" },
+    loc: dayField(feed.day, "loc", feed.unset.projects, t, lang),
+    commits: dayField(feed.day, "commits", feed.unset.projects, t, lang),
+    handoff: feed.handoffCheck?.input ? evaluateHandoffCheck(feed.handoffCheck.input, t) : feed.handoffCheck ?? noSessionCheck(t),
+    newSession: { hint: feed.handoffs.length > 0 ? t["cockpit.open"](String(feed.handoffs.length)) : "" },
   };
 }

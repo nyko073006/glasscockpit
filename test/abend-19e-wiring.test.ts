@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
 
 const read = (rel: string): string => readFileSync(join(ROOT, rel), "utf8");
 const main = (): string => read("src/main.ts");
@@ -72,11 +73,11 @@ describe("Abend 19e: Merkzettel der Cockpit-Ansicht", () => {
     const fn = method(main(), /private async reopenLayout\(/);
     expect(fn.indexOf("await this.openDashboard(area)")).toBeGreaterThan(-1);
     expect(fn.indexOf("await this.openDashboard(area)")).toBeLessThan(fn.indexOf("await this.openSession("));
-    expect(fn).toMatch(/new Notice\(reopenNotice\(ids\.length, area !== null\)\)/);
+    expect(fn).toMatch(/new Notice\(reopenNotice\(ids\.length, area !== null, this\.uiTexts\(\)\)\)/);
   });
 
   it("die Einstellung heißt „Tabs nach dem Abschalten wieder öffnen“, nennt die Cockpit-Ansicht, der Schlüssel bleibt", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const i = at(tab, /"reopenAfterDisable"/);
     const field = tab.slice(i, i + 700);
     expect(field).toContain("Tabs nach dem Abschalten wieder öffnen");

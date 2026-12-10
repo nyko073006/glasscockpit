@@ -1,6 +1,7 @@
+import { texts } from "../src/core/i18n";
 import { describe, expect, it } from "vitest";
 import {
-  type CockpitInputs, FIELDS, FIELD_TITLES, type FieldId, IMAGE_H, IMAGE_W, PANELS, PANEL_TITLES, VIEW_CROP, ampel, clip, polygonCss, researchForPanel, panelValues, shortDate,
+  type CockpitInputs, FIELDS, fieldTitle, type FieldId, IMAGE_H, IMAGE_W, PANELS, panelTitle, VIEW_CROP, ampel, clip, polygonCss, researchForPanel, panelValues, shortDate,
   stagePlacement, viewAspect, viewRect, zoomTargets,
   type PanelId, type Point, type Rect,
 } from "../src/core/cockpit-panels";
@@ -92,7 +93,7 @@ describe("Geometrie der Flächen", () => {
 describe("Panel „skills“ ist entfernt (Abend 19b)", () => {
   it("weder Fläche noch Titel noch Instrumentenwert; die Skill-Karte (CardId) und der Launcher bleiben", () => {
     expect(PANELS.some((p) => (p.id as string) === "skills")).toBe(false);
-    expect(Object.keys(PANEL_TITLES)).not.toContain("skills");
+    expect(PANELS.map((p) => p.id)).not.toContain("skills");
     expect(Object.keys(panelValues(inputs(), clock))).not.toContain("skills");
     expect(PANELS.map((p) => p.id)).toHaveLength(8);
   });
@@ -375,7 +376,7 @@ describe("panelValues: Aufgaben", () => {
     expect(panelValues(inputs({ tasks: { open: [], total: 1, tasksMissing: true } }), clock).tasks).toMatchObject({ big: "0", lines: ["alles erledigt"] });
   });
   it("Beschriftung der Fläche heißt „Heute“", () => {
-    expect(PANEL_TITLES.tasks).toBe("Heute");
+    expect(panelTitle("tasks", texts("de"))).toBe("Heute");
   });
 });
 
@@ -431,7 +432,7 @@ describe("panelValues: System (MFD rechts) und Lampen", () => {
   });
   it("die Usage-Lampe ist weg (19d): kein Panel, kein Titel, kein Wert; die Usage-Scheibe trägt die 5h-Ampel weiter", () => {
     expect(PANELS.map((p) => p.id as string)).not.toContain("lamp-usage");
-    expect(Object.keys(PANEL_TITLES)).not.toContain("lamp-usage");
+    expect(PANELS.map((p) => p.id)).not.toContain("lamp-usage");
     expect("lampUsage" in panelValues(inputs(), clock)).toBe(false);
     expect(Object.keys(panelValues(inputs(), clock)).sort()).toEqual(["briefing", "lampPull", "research", "system", "tasks", "usage", "warnings", "week"]);
     expect(panelValues(inputs(), clock).usage.tone).toBe("green");
@@ -553,7 +554,7 @@ describe("neue Flächen (Abend 18): Geometrie", () => {
   it("genau vierzehn Flächen, alle mit Titel, keine davon in PANELS", () => {
     expect(FIELDS.map((f) => f.id).sort()).toEqual([...ids].sort());
     for (const id of ids) {
-      expect(FIELD_TITLES[id].length).toBeGreaterThan(0);
+      expect(fieldTitle(id, texts("de")).length).toBeGreaterThan(0);
       expect(PANELS.some((p) => (p.id as string) === id)).toBe(false);
     }
   });
@@ -812,7 +813,7 @@ describe("neue Flächen (Abend 18): Geometrie", () => {
     expect(s.x).toBeLessThan(400);
     const tg = new Set(pixels(field("telegram").rect, field("telegram").polygon));
     for (const v of pixels(field("sound").rect, field("sound").polygon)) expect(tg.has(v)).toBe(false);
-    expect(FIELD_TITLES.sound).toBe("Ton");
+    expect(fieldTitle("sound", texts("de"))).toBe("Ton");
   });
 
   it("LOC und Commits liegen rechts über dem OUT-Ring, untereinander, ohne Ring und ohne einander zu berühren", () => {
@@ -832,7 +833,7 @@ describe("neue Flächen (Abend 18): Geometrie", () => {
       expect(lp.has(v)).toBe(false);
     }
     for (const v of lp) expect(rg.has(v)).toBe(false);
-    expect([FIELD_TITLES.loc, FIELD_TITLES.commits]).toEqual(["LOC heute", "Commits heute"]);
+    expect([fieldTitle("loc", texts("de")), fieldTitle("commits", texts("de"))]).toEqual(["LOC heute", "Commits heute"]);
   });
 
   it("der Effort-Schirm trägt sechs Zeilen: bei 640 px Pane im Ausschnitt ist jede Zeile mindestens 11 px hoch, das Textrechteck mindestens 60 px breit", () => {

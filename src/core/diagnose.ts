@@ -1,3 +1,5 @@
+import { texts } from "./i18n";
+import type { Texts } from "./texts/en";
 import { DIAG_SNAPSHOT_MS } from "./constants";
 import type { SessionStats } from "./session-manager";
 
@@ -40,30 +42,34 @@ export function firstNonEmptyLine(lines: readonly string[]): FoundLine | null {
   return null;
 }
 
-function lineText(label: string, line: FoundLine | null): string {
-  if (!line) return `    ${label}: (leer)`;
+function lineText(label: string, line: FoundLine | null, t: Texts): string {
+  if (!line) return t["main.diagnosis.empty"](label);
   const text = line.text.length > MAX_LINE ? `${line.text.slice(0, MAX_LINE)}…` : line.text;
-  return `    ${label} Z${line.index}: ${text}`;
+  return t["main.diagnosis.sample"](label, line.index, text);
 }
 
-function probeLines(label: string, probe: PaneProbe | null, missing: string): string[] {
+function probeLines(label: string, probe: PaneProbe | null, missing: string, t: Texts): string[] {
   if (!probe) return [`  ${label}: ${missing}`];
   return [
-    `  ${label}: View ${probe.viewChunks} Portionen, Replay ${probe.replayChars} Zeichen, Renders ${probe.renders}, ` +
-      `${probe.cols}x${probe.rows} bei ${probe.widthPx}x${probe.heightPx} px`,
-    lineText("Puffer", probe.bufferLine),
-    lineText("DOM", probe.domLine),
+    t["main.diagnosis.probe"](
+      label, probe.viewChunks, probe.replayChars, probe.renders,
+      probe.cols, probe.rows, probe.widthPx, probe.heightPx,
+    ),
+    lineText(t["main.diagnosis.buffer"], probe.bufferLine, t),
+    lineText("DOM", probe.domLine, t),
   ];
 }
 
-function sessionLine(view: ViewDiagnosis): string[] {
+function sessionLine(view: ViewDiagnosis, t: Texts): string[] {
   if (view.sessionId === null) return [];
   const s = view.session;
-  if (!s) return ["  PTY: nicht im Session-Manager"];
-  const state = s.running ? "läuft" : `beendet (Exit ${s.exitCode})`;
+  if (!s) return [t["main.diagnosis.ptyMissing"]];
+  const state = s.running ? t["main.diagnosis.running"] : t["main.diagnosis.exit"](s.exitCode);
   return [
-    `  PTY: ${state}, ${s.chunks} Portionen, ${s.chars} Zeichen, Ring ${s.ringChars}, ` +
-      `${s.cols}x${s.rows}, ${s.subscribers} Abonnent(en)`,
+    t["main.diagnosis.pty"](
+      state, s.chunks, s.chars, s.ringChars,
+      s.cols, s.rows, s.subscribers,
+    ),
   ];
 }
 
@@ -71,16 +77,16 @@ function sessionLine(view: ViewDiagnosis): string[] {
  * Diagnosebericht aller Terminal-Views. Liest sich von oben nach unten:
  * PTY-Portionen (Daten kamen an), Puffer-Zeile (xterm hat sie), DOM-Zeile (gezeichnet).
  */
-export function formatDiagnosis(views: readonly ViewDiagnosis[]): string {
-  if (views.length === 0) return "Kein Terminal offen.";
-  const early = `nach ${DIAG_SNAPSHOT_MS / 1000} s`;
+export function formatDiagnosis(views: readonly ViewDiagnosis[], t: Texts = texts("de")): string {
+  if (views.length === 0) return t["main.diagnosis.noTerminal"];
+  const early = t["main.diagnosis.after"](DIAG_SNAPSHOT_MS / 1000);
   return views
     .map((view, i) =>
       [
-        `Terminal ${i + 1}, ${view.sessionId === null ? "ohne Sitzung" : `Sitzung ${view.sessionId}`}`,
-        ...sessionLine(view),
-        ...probeLines(early, view.early, "keine Momentaufnahme"),
-        ...probeLines("jetzt", view.now, "keine Pane"),
+        `Terminal ${i + 1}, ${view.sessionId === null ? t["main.diagnosis.noSessionId"] : t["main.diagnosis.session"](view.sessionId)}`,
+        ...sessionLine(view, t),
+        ...probeLines(early, view.early, t["main.diagnosis.noSnapshot"], t),
+        ...probeLines(t["main.diagnosis.now"], view.now, t["main.diagnosis.noPane"], t),
       ].join("\n"),
     )
     .join("\n\n");
@@ -96,11 +102,11 @@ export interface LaunchInfo {
 }
 
 /** Kopf des Diagnoseberichts: Welches claude startet, und woher kommt der PATH? */
-export function formatLaunchInfo(info: LaunchInfo): string {
-  const origin = info.origin === "login-shell" ? "aus der Login-Shell" : `feste Liste (${info.reason ?? "ohne Grund"})`;
+export function formatLaunchInfo(info: LaunchInfo, t: Texts = texts("de")): string {
+  const origin = info.origin === "login-shell" ? t["main.diagnosis.loginShell"] : t["main.diagnosis.fixed"](info.reason ?? t["main.diagnosis.noReason"]);
   const lines = [
-    `claude: ${info.binary ?? "nicht gefunden"}`,
-    `PATH: ${origin}, ${info.dirs.length} Verzeichnisse`,
+    `claude: ${info.binary ?? t["main.diagnosis.notFound"]}`,
+    t["main.diagnosis.path"](origin, info.dirs.length),
   ];
   if (!info.binary) lines.push(...info.dirs.map((dir) => `  ${dir}`));
   return lines.join("\n");

@@ -52,7 +52,7 @@ describe("Tasks schreiben nur über vault.process", () => {
     const cmd = /id: "create-tasks-file"[\s\S]*?\n    \}\);/.exec(read("src/main.ts"))?.[0] ?? "";
     expect(cmd).toMatch(/if \(await createTasksFile\(this\.app.*\)\) await this\.openDashboard\(\);/);
     // Die Anlege-Funktion meldet, ob die Datei danach da ist (angelegt oder schon vorhanden).
-    expect(card).toMatch(/export async function createTasksFile\([^)]*\): Promise<boolean>/);
+    expect(card).toMatch(/export async function createTasksFile\([^\n]*\): Promise<boolean>/);
   });
 
   it("Timer des Container-Fensters, kein Polling", () => {

@@ -89,7 +89,7 @@ describe("RemindersController: refresh", () => {
     expect(t.ctl.state.get()).toEqual({ kind: "ok", items: [item("a")] });
     t.offen[1].reject(new Error("execution error: kaputt (-1)"));
     await dritter;
-    expect(t.ctl.state.get()).toEqual({ kind: "error", message: "Erinnerungen: execution error: kaputt (-1)", items: [item("a")] });
+    expect(t.ctl.state.get()).toEqual({ kind: "error", message: "execution error: kaputt (-1)", items: [item("a")] });
 
     const vierter = t.ctl.refresh();
     expect(t.run).toHaveBeenCalledTimes(3);
@@ -181,7 +181,7 @@ describe("RemindersController: setCompleted", () => {
     const lauf = t.ctl.setCompleted("x", true);
     t.offen[1].reject(new Error("execution error: weg (-1728)"));
     expect(await lauf).toBe(false);
-    expect(t.ctl.state.get()).toEqual({ kind: "error", message: "Erinnerungen: execution error: weg (-1728)", items: [item("x")] });
+    expect(t.ctl.state.get()).toEqual({ kind: "error", message: "execution error: weg (-1728)", items: [item("x")] });
     expect(t.ctl.isBusy("x")).toBe(false);
   });
 });
@@ -285,7 +285,7 @@ describe("RemindersController: Zustände und Abbau", () => {
     const r = t.ctl.refresh();
     t.offen[1].reject(new Error("kaputt"));
     await r;
-    expect(t.ctl.state.get()).toEqual({ kind: "error", message: "Erinnerungen: kaputt", items: [] });
+    expect(t.ctl.state.get()).toEqual({ kind: "error", message: "kaputt", items: [] });
   });
 
   it("ein Leseergebnis oder -fehler nach dem Ausschalten überschreibt off nicht", async () => {
@@ -358,7 +358,7 @@ describe("RemindersController: Zustände und Abbau", () => {
     const setzen = t.ctl.setCompleted("x", true);
     t.offen[2].resolve("");
     expect(await setzen).toBe(true);
-    expect(t.ctl.state.get()).toEqual({ kind: "error", message: "Erinnerungen: kaputt", items: [item("y")] });
+    expect(t.ctl.state.get()).toEqual({ kind: "error", message: "kaputt", items: [item("y")] });
   });
 
   it("nach dispose: kein Lauf mehr und keine späte Meldung", async () => {

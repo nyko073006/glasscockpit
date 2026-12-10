@@ -1,19 +1,21 @@
 import { type App, type ItemView, Notice } from "obsidian";
+import { texts, type Language } from "../core/i18n";
 import { isInBriefingsDir } from "../core/briefings";
 import { TASKS_RELOAD_DEBOUNCE_MS, TODAY_CLICK_GUARD_MS } from "../core/constants";
 import { Observable } from "../core/observable";
 import { createDebounce } from "../core/debounce";
 import { type BriefingPoint, pointKey, scanBriefing } from "../core/focus";
-import { dueReminders, parseListNames } from "../core/reminders";
+import { dueReminders, parseListNames, reminderErrorText } from "../core/reminders";
 import type { ReminderDone } from "../core/session-model";
 import type { CockpitSettings } from "../core/settings";
-import { REASON_ALREADY_DONE, REASON_ALREADY_OPEN, TASKS_TEMPLATE, parentFolders, taskRows, textParts, toggleTask, type TaskRow } from "../core/tasks";
+import { type TaskFailure, parentFolders, taskRows, textParts, toggleTask, type TaskRow } from "../core/tasks";
 import { type TodayRow, type TodayView, insertTask, todayBriefingPath, todayView } from "../core/today";
 import { localDayString } from "../core/usage";
 import { handleInternalLinks } from "./internal-link";
 import type { RemindersController } from "./reminders";
 
 export interface TasksCardDeps {
+  uiLanguage: () => Language;
   settings: () => CockpitSettings;
   onSettingsChange: (cb: (s: CockpitSettings) => void) => () => void;
   /** Uhr des Hosts; „heute“ ist immer localDayString(now()). */
@@ -35,7 +37,13 @@ export interface TasksCardDeps {
 }
 
 /** Wird in vault.process geworfen, wenn die Aufgabe nicht mehr zu finden ist: Obsidian schreibt dann nichts. */
-class TaskChangedError extends Error {}
+class TaskChangedError extends Error {
+  readonly reason: TaskFailure;
+  constructor(reason: TaskFailure) {
+    super(reason);
+    this.reason = reason;
+  }
+}
 
 export type TasksView = { kind: "ok"; today: TodayView };
 
@@ -50,20 +58,20 @@ const messageOf = (fehler: unknown): string => (fehler instanceof Error ? fehler
  * Legt die Aufgabenliste an. Der einzige Ort, der die Datei erzeugt (Knopf „Anlegen“ und Command rufen ihn).
  * Existiert sie schon, passiert nichts außer einer Notice. Ergebnis: true, wenn die Datei danach da ist.
  */
-export async function createTasksFile(app: App, path: string): Promise<boolean> {
+export async function createTasksFile(app: App, path: string, uiLanguage: () => Language): Promise<boolean> {
   try {
     if (app.vault.getAbstractFileByPath(path) !== null) {
-      new Notice(`Aufgabenliste ${path} gibt es schon`);
+      new Notice(texts(uiLanguage())["today.listExists"](path));
       return true;
     }
     for (const folder of parentFolders(path)) {
       if (app.vault.getAbstractFileByPath(folder) === null) await app.vault.createFolder(folder);
     }
-    await app.vault.create(path, TASKS_TEMPLATE);
-    new Notice(`Aufgabenliste ${path} angelegt`);
+    await app.vault.create(path, texts(uiLanguage())["content.tasksTemplate"]);
+    new Notice(texts(uiLanguage())["today.listCreated"](path));
     return true;
   } catch (fehler) {
-    new Notice(`Aufgabenliste nicht angelegt: ${messageOf(fehler)}`, 10000);
+    new Notice(texts(uiLanguage())["today.createFailed"](messageOf(fehler)), 10000);
     return false;
   }
 }
@@ -94,6 +102,7 @@ export class TasksCard {
   private adding = false;
   /** Zeitstempel des letzten angenommenen Mausklicks auf eine Zeile (Zeitsperre gegen den Doppelklick). */
   private lastRowClick = Number.NEGATIVE_INFINITY;
+  private titleEl: HTMLElement | null = null;
   private countEl: HTMLElement | null = null;
   private barEl: HTMLElement | null = null;
   private fillEl: HTMLElement | null = null;
@@ -107,6 +116,8 @@ export class TasksCard {
     this.el = el;
     this.deps = deps;
   }
+
+  private get t() { return texts(this.deps.uiLanguage()); }
 
   private get app(): App { return this.owner.app; }
 
@@ -193,7 +204,7 @@ export class TasksCard {
     try {
       content = await this.app.vault.cachedRead(file);
     } catch (fehler) {
-      const text = `Aufgabenliste nicht lesbar: ${messageOf(fehler)}`;
+      const text = this.t["today.readFailed"](messageOf(fehler));
       // Die Karte lädt auch im Takt der Erinnerungen neu: dieselbe Meldung nicht jedes Mal.
       if (text !== this.lastReadError) new Notice(text);
       this.lastReadError = text;
@@ -225,7 +236,7 @@ export class TasksCard {
   private async toggle(row: Extract<TodayRow, { kind: "task" }>): Promise<void> {
     const file = this.app.vault.getFileByPath(this.deps.settings().tasksFile);
     if (!file) {
-      new Notice("Aufgabenliste fehlt");
+      new Notice(this.t["today.missing"]);
       return;
     }
     // Tag des Klicks wie in toggleReminder: vor dem Schreiben gelesen, damit Mitternacht während vault.process nicht zählt.
@@ -243,9 +254,10 @@ export class TasksCard {
     } catch (fehler) {
       if (fehler instanceof TaskChangedError) {
         // Schon im gewünschten Zustand (zweiter Klick eines Doppelklicks) ist kein fremder Eingriff: nur der Grund, ohne „Datei geändert“.
-        const schonErreicht = fehler.message === REASON_ALREADY_DONE || fehler.message === REASON_ALREADY_OPEN;
-        new Notice(schonErreicht ? fehler.message : `Die Datei hat sich geändert: ${fehler.message}`);
-      } else new Notice(`Aufgabe nicht umgeschaltet: ${messageOf(fehler)}`, 10000);
+        const schonErreicht = fehler.reason === "today.alreadyDone" || fehler.reason === "today.alreadyOpen";
+        const reason = this.t[fehler.reason];
+        new Notice(schonErreicht ? reason : this.t["today.changed"](reason));
+      } else new Notice(this.t["today.toggleFailed"](messageOf(fehler)), 10000);
     }
     // Keine optimistische Anzeige: die neue Darstellung kommt über das changed-Ereignis.
   }
@@ -264,7 +276,7 @@ export class TasksCard {
       // Inzwischen weitergetippt: den neuen Text stehen lassen.
       if (input.value === text) input.value = "";
     } catch (fehler) {
-      new Notice(`Aufgabe nicht eingefügt: ${messageOf(fehler)}`, 10000);
+      new Notice(this.t["today.addFailed"](messageOf(fehler)), 10000);
     } finally {
       this.adding = false;
     }
@@ -291,17 +303,17 @@ export class TasksCard {
     el.empty();
     // Kopfteile einmal: beim Zeichnen wechseln nur Text, Balkenbreite und hidden, der Fokus auf „↻“ bleibt.
     const head = el.createDiv({ cls: "cockpit-card-head cockpit-tasks-head" });
-    head.createSpan({ text: "Heute", cls: "cockpit-card-title" });
+    this.titleEl = head.createSpan({ cls: "cockpit-card-title" });
     this.countEl = head.createSpan({ cls: "cockpit-card-date" });
     this.barEl = head.createDiv({ cls: "cockpit-progress" });
     this.fillEl = this.barEl.createDiv({ cls: "cockpit-progress-fill" });
-    const refresh = head.createEl("button", { text: "↻", cls: "cockpit-today-refresh", attr: { "aria-label": "Erinnerungen neu lesen" } });
+    const refresh = head.createEl("button", { text: "↻", cls: "cockpit-today-refresh" });
     refresh.addEventListener("click", () => void this.deps.reminders.refresh());
     this.refreshEl = refresh;
     const add = el.createDiv({ cls: "cockpit-today-add" });
     const input = add.createEl("input", {
       cls: "cockpit-today-input",
-      attr: { type: "text", placeholder: "Aufgabe für heute …", "aria-label": "Neue Aufgabe" },
+      attr: { type: "text" },
     });
     input.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" || e.isComposing) return;
@@ -322,7 +334,12 @@ export class TasksCard {
     const bar = this.barEl;
     const fill = this.fillEl;
     const refresh = this.refreshEl;
-    if (!body || !input || !missing || !count || !bar || !fill || !refresh) return;
+    if (!body || !input || !missing || !count || !bar || !fill || !refresh || !this.titleEl) return;
+    const t = this.t;
+    this.titleEl.textContent = t["today.title"];
+    input.placeholder = t["today.taskPlaceholder"];
+    input.setAttribute("aria-label", t["today.newTask"]);
+    refresh.setAttribute("aria-label", t["today.refresh"]);
     const s = this.deps.settings();
     const v = this.data.get()?.today ?? null;
 
@@ -341,9 +358,9 @@ export class TasksCard {
     missing.empty();
     missing.hidden = !tasksMissing;
     if (tasksMissing) {
-      missing.createSpan({ text: `Aufgabenliste ${s.tasksFile} fehlt`, cls: "cockpit-hint" });
-      const make = missing.createEl("button", { text: "Anlegen", cls: "cockpit-card-continue" });
-      make.addEventListener("click", () => void createTasksFile(this.app, this.deps.settings().tasksFile));
+      missing.createSpan({ text: t["today.listMissing"](s.tasksFile), cls: "cockpit-hint" });
+      const make = missing.createEl("button", { text: t["today.create"], cls: "cockpit-card-continue" });
+      make.addEventListener("click", () => void createTasksFile(this.app, this.deps.settings().tasksFile, this.deps.uiLanguage));
     }
 
     // Neuzeichnen leert den Rumpf: Nur ein Tastaturfokus (`:focus-visible`) wandert mit, auf „Erledigt“ oder die Zeile an
@@ -355,25 +372,25 @@ export class TasksCard {
     let errorShown = false;
     const showError = (withSource: boolean) => {
       if (error === null || errorShown) return;
-      if (withSource) body.createDiv({ text: "Erinnerungen", cls: "cockpit-today-source" });
-      body.createDiv({ text: error, cls: "cockpit-hint cockpit-today-error" });
+      if (withSource) body.createDiv({ text: t["today.reminders"], cls: "cockpit-today-source" });
+      body.createDiv({ text: reminderErrorText(error, t), cls: "cockpit-hint cockpit-today-error" });
       errorShown = true;
     };
     for (const row of v.open) {
       // Fehler ohne fällige Erinnerungen: eigene Quelle an der Stelle der Erinnerungen (vor der Aufgabenliste).
       if (row.kind === "heading" || row.kind === "task") showError(true);
       this.renderRow(body, row);
-      if (row.kind === "source" && row.text === "Erinnerungen") showError(false);
+      if (row.kind === "source" && row.source === "reminders") showError(false);
     }
     showError(true);
-    if (v.open.length === 0) body.createDiv({ text: "Nichts offen", cls: "cockpit-hint" });
+    if (v.open.length === 0) body.createDiv({ text: t["today.empty"], cls: "cockpit-hint" });
 
     if (v.done.length > 0) {
       const open = this.deps.doneOpen();
       const toggle = body.createEl("button", { cls: "cockpit-today-done-toggle", attr: { "aria-expanded": String(open) } });
       // Pfeil wie cockpit-card-chevron, für Screenreader verborgen: der zugängliche Name bleibt „Erledigt (n)“.
       toggle.createSpan({ text: open ? "▾" : "▸", cls: "cockpit-today-done-chevron", attr: { "aria-hidden": "true" } });
-      toggle.createSpan({ text: `Erledigt (${v.done.length})` });
+      toggle.createSpan({ text: t["today.done"](v.done.length) });
       toggle.addEventListener("click", () => {
         this.deps.setDoneOpen(!this.deps.doneOpen());
         // Der Knopf ist danach ein neuer Knoten; render nimmt den Fokus mit.
@@ -425,7 +442,7 @@ export class TasksCard {
 
   private renderRow(parent: HTMLElement, row: TodayRow): void {
     if (row.kind === "source") {
-      parent.createDiv({ text: row.text, cls: "cockpit-today-source" });
+      parent.createDiv({ text: row.source === "briefing" ? this.t["today.briefing"] : this.t["today.reminders"], cls: "cockpit-today-source" });
       return;
     }
     if (row.kind === "heading") {
@@ -446,7 +463,11 @@ export class TasksCard {
     if (row.kind === "reminder") {
       // Namen aus Erinnerungen sind keine Vault-Links.
       textEl.append(row.text);
-      if (row.since !== null) line.createSpan({ text: `seit ${row.since}`, cls: "cockpit-today-since" });
+      if (row.since !== null) {
+        const [year, month, day] = row.since.split("-").map(Number);
+        const date = new Date(year, month - 1, day).toLocaleDateString(this.deps.uiLanguage() === "de" ? "de-DE" : "en-US", { month: "2-digit", day: "2-digit" });
+        line.createSpan({ text: this.t["today.since"](date), cls: "cockpit-today-since" });
+      }
     } else {
       const quelle = row.kind === "briefing" ? () => this.briefingPath ?? "" : () => this.deps.settings().tasksFile;
       for (const part of textParts(row.text)) {
@@ -456,7 +477,7 @@ export class TasksCard {
         }
         const a = textEl.createEl("a", { text: part.anzeige, cls: "internal-link", attr: { "data-href": part.ziel, tabindex: "0" } });
         // Der Link ist nicht Teil der Umschaltfläche: Klick und Mittelklick gehen nicht in die Zeile weiter.
-        handleInternalLinks(this.app, a, { ziel: () => part.ziel, quelle, stopPropagation: true });
+        handleInternalLinks(this.app, a, { ziel: () => part.ziel, quelle, stopPropagation: true, uiLanguage: this.deps.uiLanguage });
         // Eigener Tabstopp: Enter öffnet wie ein Klick (ohne href löst der Browser keinen Klick aus).
         a.addEventListener("keydown", (e) => {
           if (e.key !== "Enter") return;

@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MD_TOKEN } from "../src/core/markdown-mode";
 import { ROOT } from "./helpers/files";
+import { settingsTabSource } from "./helpers/settings-source";
+import { de } from "../src/core/texts/de";
 
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
 
@@ -28,7 +30,7 @@ describe("Abend 27: Datei-Viewer verkabelt", () => {
     expect(main).toMatch(/openPath: \(target, refocus\) => void openTerminalPath\(target, \{/);
     expect(main).toMatch(/openTerminalPath\(target, \{\s*platform,/);
     expect(main).toMatch(/openInVault: async \(rel, t\) => \(await openVaultFile\(this\.app, rel,/);
-    expect(main).toMatch(/new FileViewerModal\(this\.app, t, \{ maxMb: store\.settings\(\)\.fileViewerMaxMb, autocomplete: store\.settings\(\)\.fileViewerAutocomplete, fontSize: store\.settings\(\)\.fileViewerFontSize, widthPct: store\.settings\(\)\.fileViewerWidthPct, heightPct: store\.settings\(\)\.fileViewerHeightPct, markdown: [^}]*\}, home: homedir\(\), onClosed: refocus \}\)/);
+    expect(main).toMatch(/new FileViewerModal\(this\.app, t, \{ \.\.\.this\.dialogLanguage, maxMb: store\.settings\(\)\.fileViewerMaxMb, autocomplete: store\.settings\(\)\.fileViewerAutocomplete, fontSize: store\.settings\(\)\.fileViewerFontSize, widthPct: store\.settings\(\)\.fileViewerWidthPct, heightPct: store\.settings\(\)\.fileViewerHeightPct, markdown: [^}]*\}, home: homedir\(\), onClosed: refocus \}\)/);
   });
   it("IDE-Brücke und Terminal-Links teilen dieselbe Öffnen-Funktion", () => {
     expect(read("src/host/ide-editor.ts")).toMatch(/await openVaultFile\(this\.app, path\)/);
@@ -43,7 +45,7 @@ describe("Abend 27: Datei-Viewer verkabelt", () => {
     expect(modal).toMatch(/EditorState\.lineSeparator\.of\(lineSeparatorOf\(/);
   });
   it("Einstellungsseite: beide Felder im Abschnitt Terminal", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const terminal = tab.indexOf('this.group("Terminal", [');
     const next = tab.indexOf('this.group("Benachrichtigung", [');
     for (const field of ['"fileLinks", `Pfade per ${mod}+Klick öffnen`', '"fileViewerMaxMb", "Datei-Viewer: Höchstgröße (MB)"']) {
@@ -62,7 +64,7 @@ describe("Abend 27b: Claudes Ordner verkabelt", () => {
     expect(view).toMatch(/bases: \(\) => this\.reader\?\.linkBases\(\) \?\? \[\]/);
   });
   it("Einstellungsseite: Schalter im Abschnitt Terminal, direkt unter fileLinks", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const field = '"fileLinksClaudeDirs", "Relative Pfade auch in Claudes Ordnern suchen"';
     const at = tab.indexOf(field);
     const fileLinksAt = tab.indexOf('"fileLinks", `Pfade per ${mod}+Klick öffnen`');
@@ -245,12 +247,19 @@ describe("Nachtrag 43b: Markdown-Farben verkabelt", () => {
   });
 
   it("Einstellungsseite: Texte wörtlich, Farben nach den Vorschlägen", () => {
-    const tab = read("src/host/settings-tab.ts");
+    const tab = settingsTabSource();
     const vorschlaege = tab.indexOf('"fileViewerAutocomplete"');
     expect(tab.indexOf('"fileViewerMarkdown", "Datei-Viewer: Markdown färben"')).toBeGreaterThan(vorschlaege);
     expect(tab).toContain("Färbt .md-Dateien: Fließtext, Code, Befehle, Überschriften, Links, Marker und Frontmatter. Der Text bleibt Rohtext. Wirkt beim nächsten Öffnen eines Fensters.");
-    for (const name of ["Fließtext", "Code", "Befehle", "Überschriften", "Links", "Marker", "Frontmatter"]) expect(tab).toContain(`"Datei-Viewer: Farbe ${name}"`);
-    expect(tab).toContain("Leer: Vorgabe des Themes. Sonst Farbe wie #ff6b6b, gilt in hellem und dunklem Theme. Wirkt beim nächsten Öffnen.");
+    // Die sieben Farbnamen und die gemeinsame Beschreibung stehen seit Abend 46 in der Texttabelle; der Quelltext liest sie per Schlüssel.
+    const farben = { Text: "Fließtext", Code: "Code", Command: "Befehle", Heading: "Überschriften", Link: "Links", Marker: "Marker", Frontmatter: "Frontmatter" };
+    for (const [id, name] of Object.entries(farben)) {
+      expect(de[`settings.fileViewerMd${id}.name` as keyof typeof de]).toBe(`Datei-Viewer: Farbe ${name}`);
+      expect(tab).toContain(`"fileViewerMd${id}"`);
+    }
+    expect(tab).toContain("t[`settings.${key}.name`]");
+    expect(de["settings.fileViewerMdColor.desc"]).toBe("Leer: Vorgabe des Themes. Sonst Farbe wie #ff6b6b, gilt in hellem und dunklem Theme. Wirkt beim nächsten Öffnen.");
+    expect(tab).toContain(JSON.stringify(de["settings.fileViewerMdColor.desc"]));
     expect(tab).toContain('"fileViewerMdCommands", "Datei-Viewer: Befehle in Backticks"');
     expect(tab).toContain("Beginnt Text in Backticks mit einem dieser Wörter (oder mit $ oder ./), färbt das Fenster ihn als Befehl, sonst als Code. Wörter durch Leerzeichen getrennt. Wirkt beim nächsten Öffnen.");
   });
@@ -262,7 +271,7 @@ describe("Nachtrag 43j: ChoiceModal behält Zeilenumbrüche", () => {
   it("Text im Absatz mit eigener Klasse, die Klasse setzt white-space: pre-line", () => {
     const modal = read("src/host/file-viewer-modal.ts");
     const open = modal.slice(modal.indexOf("export class ChoiceModal"), modal.indexOf('cls: "modal-button-container"'));
-    expect(open).toMatch(/createEl\("p", \{ text: this\.message, cls: `\$\{CSS_PREFIX\}choice-message` \}\)/);
+    expect(open).toMatch(/createEl\("p", \{ cls: `\$\{CSS_PREFIX\}choice-message` \}\)/);
     expect(read("src/styles.css")).toMatch(/\.cockpit-choice-message \{\s*white-space: pre-line;\s*\}/);
   });
 });

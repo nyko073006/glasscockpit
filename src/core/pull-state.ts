@@ -1,9 +1,10 @@
 import { GIT_PULL_TIMEOUT_MS } from "./constants";
-import { UNSET_TEXT, UNSET_SETTING_LABEL } from "./unset";
+import { type Reason, texts } from "./i18n";
+import type { Texts } from "./texts/en";
 
 export type PullResult =
   | { ok: true }
-  | { ok: false; stderr: string; code?: number | null; timedOut?: boolean; notFound?: boolean };
+  | { ok: false; stderr: string; code?: number | null; timedOut?: boolean; notFound?: boolean; noVault?: boolean };
 
 export type PullStatus = "idle" | "running" | "ok" | "error" | "no-repo" | "unset";
 
@@ -12,19 +13,29 @@ export interface PullSnapshot {
   /** Zeitpunkt der letzten Änderung des Zustands (ms), null solange nichts passiert ist. */
   at: number | null;
   /** Fehlertext, nur bei status "error". */
-  error: string | null;
+  error: string | Reason | null;
 }
 
 /** Kurztext eines Fehlschlags: git fehlt, Zeitüberschreitung, erste nicht-leere stderr-Zeile, sonst der Exit-Code. */
-export function errorText(result: PullResult): string {
+function pullReason(result: PullResult): string | Reason {
   if (result.ok) return "";
-  if (result.notFound) return "git nicht gefunden";
-  if (result.timedOut) return `Zeitüberschreitung nach ${GIT_PULL_TIMEOUT_MS / 1000} s`;
+  if (result.noVault) return (t) => t["dashboard.pull.noVault"];
+  if (result.notFound) return (t) => t["dashboard.pull.gitMissing"];
+  if (result.timedOut) return (t) => t["dashboard.pull.timeout"](GIT_PULL_TIMEOUT_MS / 1000);
   const lines = result.stderr.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
   // `--ff-only` bei auseinandergelaufenen Ständen schickt erst mehrere hint:-Zeilen, der Grund steht danach.
   const line = lines.find((l) => !l.startsWith("hint:")) ?? lines[0];
   if (line !== undefined) return line;
-  return `git endete mit Code ${result.code ?? "unbekannt"}`;
+  return (t) => t["dashboard.pull.exit"](String(result.code ?? t["dashboard.pull.unknown"]));
+}
+
+export function errorText(result: PullResult, t = texts("de")): string {
+  const reason = pullReason(result);
+  return typeof reason === "function" ? reason(t) : reason;
+}
+
+export function pullError(s: PullSnapshot, t: Texts): string {
+  return typeof s.error === "function" ? s.error(t) : s.error ?? t["dashboard.pull.unknownError"];
 }
 
 export class PullState {
@@ -44,7 +55,7 @@ export class PullState {
 
   /** Ergebnis ersetzt den Zustand ganz: ein Fehler löscht das frühere ok, ein ok den Fehler. */
   finish(result: PullResult, now: number): void {
-    this.set(result.ok ? { status: "ok", at: now, error: null } : { status: "error", at: now, error: errorText(result) });
+    this.set(result.ok ? { status: "ok", at: now, error: null } : { status: "error", at: now, error: pullReason(result) });
   }
 
   setNoRepo(now: number): void {
@@ -67,15 +78,15 @@ export class PullState {
   }
 }
 
-export function formatPullStatus(s: PullSnapshot, formatTime: (ms: number) => string): { text: string; error: boolean } {
-  const t = s.at === null ? "" : formatTime(s.at);
+export function formatPullStatus(s: PullSnapshot, formatTime: (ms: number) => string, t = texts("de")): { text: string; error: boolean } {
+  const time = s.at === null ? "" : formatTime(s.at);
   switch (s.status) {
-    case "idle": return { text: "noch nicht gepullt", error: false };
-    case "running": return { text: "pullt …", error: false };
-    case "ok": return { text: `zuletzt gepullt ${t}, ok`, error: false };
-    case "error": return { text: `Pull ${t} fehlgeschlagen: ${s.error ?? "unbekannter Fehler"}`, error: true };
-    case "no-repo": return { text: "kein Git-Repo", error: false };
-    case "unset": return { text: `${UNSET_TEXT}: Einstellung „${UNSET_SETTING_LABEL.briefingsDir}“`, error: false };
+    case "idle": return { text: t["dashboard.pull.idle"], error: false };
+    case "running": return { text: t["dashboard.pull.running"], error: false };
+    case "ok": return { text: t["dashboard.pull.ok"](time), error: false };
+    case "error": return { text: t["dashboard.pull.error"](time, pullError(s, t)), error: true };
+    case "no-repo": return { text: t["dashboard.pull.noRepo"], error: false };
+    case "unset": return { text: t["dashboard.pull.unset"](t["dashboard.unset"], t["settings.briefingsDir.name"]), error: false };
   }
 }
 
