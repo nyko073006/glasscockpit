@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SEND_ENTER_DELAY_MS } from "../src/core/constants";
-import { buildInsert, buildSend, checkTarget } from "../src/core/send";
+import { buildInsert, buildSend, buildSubmit, checkTarget } from "../src/core/send";
 
 const START = "\x1b[200~";
 const ENDE = "\x1b[201~";
@@ -22,6 +22,23 @@ describe("buildSend", () => {
     expect(steps[0].data).toBe(`${START}a\nb${ENDE}`);
   });
   it("SEND_ENTER_DELAY_MS ist 80", () => expect(SEND_ENTER_DELAY_MS).toBe(80));
+});
+
+describe("buildSubmit", () => {
+  it("leer: keine Schritte", () => expect(buildSubmit("")).toEqual([]));
+  it("Einzeiler: Text ohne Enter, Enter getrennt nach Verzögerung", () => {
+    const text = "x".repeat(175);
+    expect(buildSubmit(text)).toEqual([
+      { data: text, delayMs: 0 },
+      { data: "\r", delayMs: SEND_ENTER_DELAY_MS },
+    ]);
+  });
+  it("Mehrzeiler: wie buildSend", () => {
+    expect(buildSubmit("a\nb")).toEqual(buildSend("a\nb"));
+  });
+  it("nur \\r als Umbruch: wie buildSend", () => {
+    expect(buildSubmit("a\rb")).toEqual(buildSend("a\rb"));
+  });
 });
 
 describe("buildInsert", () => {

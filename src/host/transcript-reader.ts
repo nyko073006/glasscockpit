@@ -121,6 +121,17 @@ export class TranscriptReader {
     return { changed: true, blocks: answer ? extractCodeBlocks(answer) : [], handoff: lastHandoffBlock(text, handoffPrefix), startedAtMs };
   }
 
+  /** mtime der Transkriptdatei in ms, null ohne Datei. Sucht ohne Drosselung der Ordnersuche (wie read(true)). */
+  async modifiedAt(): Promise<number | null> {
+    const path = await this.locate(true);
+    if (!path) return null;
+    try {
+      return (await stat(path)).mtimeMs;
+    } catch {
+      return null;
+    }
+  }
+
   /** force (Command) übergeht die Drosselung der Ordnersuche. */
   private async locate(force: boolean): Promise<string | null> {
     if (this.path) return this.path;

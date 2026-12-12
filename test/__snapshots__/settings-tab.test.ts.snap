@@ -1224,6 +1224,24 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
     "control": "extra",
   },
   {
+    "name": "Nach Pull-Fehler ausgelagerte Cloud-Dateien nachladen (Sekunden Wartezeit)",
+  },
+  {
+    "desc": "Nur macOS. Scheitert der Pull, lädt das Cockpit ausgelagerte iCloud-Dateien im Briefing-Ordner nach und pullt einmal neu. Bei voller Platte nennt die Meldung die Ursache. 0 = aus.",
+  },
+  {
+    "control": "text",
+  },
+  {
+    "inputType": "number",
+  },
+  {
+    "value": "30",
+  },
+  {
+    "control": "extra",
+  },
+  {
     "name": "Text für „Hiermit weiterarbeiten“",
   },
   {
@@ -1536,6 +1554,81 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
     "control": "extra",
   },
   {
+    "name": "Freigegebene Übergabeprojekte",
+  },
+  {
+    "desc": "Absolute Pfade der Hauptprojektordner, durch Semikolon getrennt. Gibt deren registrierte Worktrees für Übergaben frei.",
+  },
+  {
+    "control": "text",
+  },
+  {
+    "value": "",
+  },
+  {
+    "control": "extra",
+  },
+  {
+    "name": "Übergabe für Repos unter Wurzelordnern",
+  },
+  {
+    "desc": "An: Git-Hauptrepos unter den Wurzelordnern sind für Übergaben frei, ohne dass du jedes einzeln einträgst.",
+  },
+  {
+    "control": "toggle",
+  },
+  {
+    "value": true,
+  },
+  {
+    "control": "extra",
+  },
+  {
+    "name": "Übergabe-Wurzelordner",
+  },
+  {
+    "desc": "Absolute Pfade, durch Semikolon getrennt, ~ steht für dein Home-Verzeichnis. Leer = Projektordner. Jedes Git-Hauptrepo darunter, egal wie tief, ist für Übergaben frei; der Ordner selbst, / sowie dein Home-Verzeichnis und alles darüber nicht.",
+  },
+  {
+    "control": "text",
+  },
+  {
+    "value": "",
+  },
+  {
+    "control": "extra",
+  },
+  {
+    "name": "Rückfall-Hub für Übergaben",
+  },
+  {
+    "desc": "Vault-Pfad einer Hub-Notiz für freigegebene Repos ohne eigenen Hub. Leer = keine Übergabe ohne Hub.",
+  },
+  {
+    "control": "text",
+  },
+  {
+    "value": "",
+  },
+  {
+    "control": "extra",
+  },
+  {
+    "name": "Weitere Hub-Ordner",
+  },
+  {
+    "desc": "Zusätzliche Vault-relative Ordner mit Projekten oder Bereichen, durch Semikolon getrennt.",
+  },
+  {
+    "control": "text",
+  },
+  {
+    "value": "",
+  },
+  {
+    "control": "extra",
+  },
+  {
     "name": "Projekt-Ordner (Vault)",
   },
   {
@@ -1592,6 +1685,51 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
   {
     "value": "Handoff: {datei}
 Nächster Auftrag: {auftrag}",
+  },
+  {
+    "control": "extra",
+  },
+  {
+    "name": "Automatisch übergeben bei vollem Kontext",
+  },
+  {
+    "desc": "Liegt eine Claude-Sitzung beim Antwortende über der Schwelle für Übergabe, schickt das Cockpit den Text unten und öffnet den neuen Chat im Hintergrund. Braucht das Statuszeilen-Skript des Cockpits (Sitzungsdateien in ~/.claude/cockpit/sessions). Nur macOS.",
+  },
+  {
+    "control": "toggle",
+  },
+  {
+    "value": false,
+  },
+  {
+    "control": "extra",
+  },
+  {
+    "name": "Alten Tab schließen nach (Minuten)",
+  },
+  {
+    "desc": "Zählt ab bestätigter Annahme durch den neuen Chat. 0 = sofort, leer = nie.",
+  },
+  {
+    "control": "text",
+  },
+  {
+    "value": "15",
+  },
+  {
+    "control": "extra",
+  },
+  {
+    "name": "Text für automatische Übergabe",
+  },
+  {
+    "desc": "Wird an die Sitzung geschickt, sobald die automatische Übergabe auslöst.",
+  },
+  {
+    "control": "textarea",
+  },
+  {
+    "value": "Der Kontext ist voll. Setz das in einem neuen Chat fort.",
   },
   {
     "control": "extra",

@@ -48,13 +48,15 @@ syswrite($fh, lc($id) . "\tcockpit:" . $signal . "\n");
 exit 0;
 `;
 
-export function codexHookArgs(): string[] {
+export function codexHookArgs(handoffHook?: string, receiveHandoff = false): string[] {
   const command = "exec /usr/bin/perl -MJSON::PP -MEncode -MDigest::SHA=sha256_hex -e '" + SCRIPT + "'";
   const hook = `hooks=[{type="command",command=${JSON.stringify(command)}}]`;
+  const extra = (event: string) => handoffHook && (event === "SessionStart" || (receiveHandoff && event === "UserPromptSubmit"))
+    ? `,{hooks=[{type="command",command=${JSON.stringify(handoffHook)}}]}` : "";
   return [
     "--no-daemon",
     ...["SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop", "Interrupt", "PostToolUse"]
-      .flatMap(event => ["-c", `hooks.${event}=[{${hook}}]`]),
+      .flatMap(event => ["-c", `hooks.${event}=[{${hook}}${extra(event)}]`]),
     "-c", `hooks.PreToolUse=[{matcher="^request_user_input$",${hook}}]`,
   ];
 }

@@ -10,6 +10,8 @@ const enCommands = {
   "program.claude": "Claude Code",
   "program.codex": "Codex",
   "dialog.programCwd": (name: string) => `Where should ${name} start?`,
+  "dialog.catalogVault": "Vault handoff",
+  "dialog.catalogWorktree": (name: string) => `Worktree: ${name}`,
   "dialog.programVault": (name: string) => `${name} (Vault)`,
   "dialog.programHome": (name: string) => `${name} (Home)`,
   "dialog.programFolder": (name: string, folder: string) => `${name} in ${folder}`,
@@ -64,6 +66,12 @@ export const en = {
   "dashboard.pull.running": "Pulling …",
   "dashboard.pull.noRepo": "No Git repository",
   "dashboard.pull.timeout": (seconds: number) => `Timed out after ${seconds} s`,
+  "dashboard.pull.locale": "en-US",
+  "dashboard.pull.cloud": (count: number, freeGb: string | null, git: string) => {
+    const files = count === 1 ? "1 file is offloaded to the cloud and could not be downloaded" : `${count} files are offloaded to the cloud and could not be downloaded`;
+    const space = freeGb === null ? "" : ` (free: ${freeGb} GB)`;
+    return `${files}${space}. Git: ${git}`;
+  },
   "dashboard.pull.exit": (code: string) => `Git exited with code ${code}`,
   "dashboard.pull.ok": (time: string) => `Last pull at ${time}, OK`,
   "dashboard.pull.error": (time: string, error: string) => `Pull at ${time} failed: ${error}`,

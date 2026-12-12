@@ -36,7 +36,7 @@ describe("Abend 19e: Merkzettel der Cockpit-Ansicht", () => {
     expect(blockStart).toBeGreaterThan(lastView);
     const block = text.slice(blockStart, blockStart + 1200);
     expect(block).toMatch(/store\.setOpenAtUnload\(this\.terminalLeafIds\(\)\)/);
-    expect(block).toMatch(/void store\.flush\(\)/);
+    expect(block).toMatch(/pluginData\.finish\(store\.flush\(\)\)/);
   });
 
   it("vor registerView(VIEW_TYPE_DASHBOARD) wird festgehalten, ob die Cockpit-Ansicht offen ist (plugin:reload: danach kurz weg)", () => {

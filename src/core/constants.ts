@@ -48,6 +48,13 @@ export const TRANSCRIPT_TAIL_BYTES = 524288;
 export const TRANSCRIPT_POLL_MS = 2000;
 // Fehlt die Transkriptdatei (Claude legt sie erst mit der ersten Nachricht an), Ordnerliste höchstens so oft lesen.
 export const TRANSCRIPT_SEARCH_MS = 10000;
+// Automatische Übergabe (Abend 54b): Claude Code schreibt die Antwort erst nach dem Fertig-Signal ins Transkript (gemessen
+// 12.12.2026, claude 2.1.346 interaktiv: 7/7 Läufe 98-103 ms danach). Vor dem frischen Lesen wartet die View, bis die mtime
+// des Transkripts nicht vor dem Fertig liegt, höchstens TRANSCRIPT_SETTLE_MS, und fragt dabei alle TRANSCRIPT_SETTLE_STEP_MS.
+export const TRANSCRIPT_SETTLE_MS = 3000;
+export const TRANSCRIPT_SETTLE_STEP_MS = 150;
+// Obergrenze für den ganzen Refresh samt Lesen; danach wertet die automatische Übergabe mit dem alten Stand aus.
+export const TRANSCRIPT_REFRESH_MAX_MS = 5000;
 export const CODE_LABEL_MAX = 40;
 // Tooltip eines Knopfs: so viele Zeilen mit so vielen Zeichen.
 export const CODE_TOOLTIP_LINES = 6;
@@ -114,6 +121,7 @@ export const SEND_ENTER_DELAY_MS = 80;
 // Leer = nicht eingerichtet (Abend 21).
 export const DEFAULT_BRIEFINGS_DIR = "";
 export const DEFAULT_PULL_INTERVAL_MIN = 5;
+export const DEFAULT_CLOUD_RETRY_WAIT_SEC = 30;
 // Platzhalter {ordner} wird beim Senden durch briefingsDir ersetzt.
 export const DEFAULT_CONTINUE_PROMPT = deContent["content.continuePrompt"];
 // Feste Technik-Invarianten, keine Einstellungen: git schreibt mehrere Dateien nacheinander (Neuladen sammeln),
@@ -122,6 +130,11 @@ export const BRIEFING_RELOAD_DEBOUNCE_MS = 400;
 /** Nachlauf, bis Handoff-Änderungen im Vault den Feed neu lesen lassen (Abend 19h). */
 export const HANDOFF_RELOAD_DEBOUNCE_MS = 1500;
 export const GIT_PULL_TIMEOUT_MS = 30000;
+export const CLOUD_SCAN_TIMEOUT_MS = 10000;
+export const CLOUD_DOWNLOAD_TIMEOUT_MS = 10000;
+export const CLOUD_SCAN_MAX_BUFFER = 4 * 1024 * 1024;
+export const CLOUD_FIND = "/usr/bin/find";
+export const CLOUD_BRCTL = "/usr/bin/brctl";
 // Repo-Ampel (Abend 18): Zeitlimit je Repo für `git status`, feste Technik-Invariante (ein hängendes Repo hält die anderen nicht auf).
 export const GIT_STATUS_TIMEOUT_MS = 10000;
 // Takt, in dem der Plugin-Timer prüft, ob ein Pull fällig ist (Abstand selbst: Einstellung pullIntervalMin).
@@ -296,10 +309,22 @@ export const TODAY_DONE_MAX = 500;
 // Leer = nicht eingerichtet (Abend 21): inboxDir, indexFile, dailyDir.
 export const DEFAULT_INBOX_DIR = "";
 // Handoffs (Abend 19h): Leer = nicht eingerichtet. hubsDir im Vault, handoffsDir je Projektordner.
+export const DEFAULT_HANDOFF_PROJECTS = "";
+export const DEFAULT_HANDOFF_HUB_ROOTS = "";
+// Abend 53: Wurzelordner-Freigabe und Rückfall-Hub.
+export const DEFAULT_HANDOFF_ROOTS_ENABLED = true;
+export const DEFAULT_HANDOFF_PROJECT_ROOTS = "";
+export const DEFAULT_HANDOFF_FALLBACK_HUB = "";
 export const DEFAULT_HUBS_DIR = "";
 export const DEFAULT_HANDOFFS_DIR = "";
 export const DEFAULT_HUB_SUFFIX = " - PMO HUB.md";
 export const DEFAULT_HANDOFF_PROMPT = deContent["content.handoffPrompt"];
+// Abend 54: automatische Übergabe bei vollem Kontext.
+export const DEFAULT_AUTO_HANDOFF = false;
+export const DEFAULT_AUTO_HANDOFF_CLOSE_MIN = 15;
+export const DEFAULT_AUTO_HANDOFF_TEXT = deContent["content.autoHandoffText"];
+// Erst wenn der Kontext seit der letzten Übergabe so viele Tokens gewachsen ist, löst die nächste automatisch aus.
+export const AUTO_HANDOFF_MIN_GROWTH = 20_000;
 // Nach so vielen ms ohne laufende Sitzung bleibt der Handoff offen.
 export const HANDOFF_START_TIMEOUT_MS = 60_000;
 export const DEFAULT_INDEX_FILE = "";

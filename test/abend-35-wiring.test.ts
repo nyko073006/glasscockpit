@@ -34,7 +34,7 @@ describe("Abend 35: Klick auf /clear verkabelt", () => {
 
   it("der Klick schreibt über das SessionHandle dieser View und fokussiert, nie über das Ziel der jüngsten Sitzung (Kommentare zählen nicht)", () => {
     expect(start).toBeGreaterThanOrEqual(0);
-    expect(block).toMatch(/const insert = \(\): void => \{\s*this\.handle\?\.write\(CLEAR_INSERT\);\s*this\.pane\?\.focus\(\);\s*\};/);
+    expect(block).toMatch(/const insert = \(\): void => \{\s*this\.handle\?\.write\(CLEAR_INSERT\);\s*(?:if \(this\.sessionId !== null\) this\.deps\.autoHandoff\?\.pluginInsert\(this\.sessionId\);\s*)?this\.pane\?\.focus\(\);\s*\};/);
     // Nachtrag 43j: der Klick läuft über den Wächter, mit der View-eigenen Laufzustand und der frisch gelesenen Einstellung.
     expect(block).toMatch(/guardedClearInsert\(\{[\s\S]*?enabled: \(\) => this\.deps\.settings\(\)\.checkBeforeClear,[\s\S]*?\}, this\.clearGuard\);/);
     expect(block).not.toMatch(/sendToActive|deliver/);

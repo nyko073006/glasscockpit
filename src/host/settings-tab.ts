@@ -287,6 +287,7 @@ export class CockpitSettingTab extends PluginSettingTab {
         ),
         this.textField("briefingsDir", t["settings.briefingsDir.name"], t["settings.briefingsDir.desc"]),
         this.numberField("pullIntervalMin", t["settings.pullIntervalMin.name"], t["settings.pullIntervalMin.desc"]),
+        this.numberField("cloudRetryWaitSec", t["settings.cloudRetryWaitSec.name"], t["settings.cloudRetryWaitSec.desc"]),
         this.textField("continuePrompt", t["settings.continuePrompt.name"], t["settings.continuePrompt.desc"]),
         this.textField("tasksFile", t["settings.tasksFile.name"], t["settings.tasksFile.desc"]),
         // Karte „Heute“ (Abend 44).
@@ -320,10 +321,18 @@ export class CockpitSettingTab extends PluginSettingTab {
         this.numberField("tokensDayP90", t["settings.tokensDayP90.name"], t["settings.tokensDayP90.desc"]),
         this.textField("focusHeading", t["settings.focusHeading.name"], t["settings.focusHeading.desc"]),
         this.textField("inboxDir", t["settings.inboxDir.name"], t["settings.inboxDir.desc"]),
+        this.textField("handoffProjects", t["settings.handoffProjects.name"], t["settings.handoffProjects.desc"]),
+        this.toggleField("handoffRootsEnabled", t["settings.handoffRootsEnabled.name"], t["settings.handoffRootsEnabled.desc"]),
+        this.textField("handoffProjectRoots", t["settings.handoffProjectRoots.name"], t["settings.handoffProjectRoots.desc"]),
+        this.textField("handoffFallbackHub", t["settings.handoffFallbackHub.name"], t["settings.handoffFallbackHub.desc"]),
+        this.textField("handoffHubRoots", t["settings.handoffHubRoots.name"], t["settings.handoffHubRoots.desc"]),
         this.textField("hubsDir", t["settings.hubsDir.name"], t["settings.hubsDir.desc"]),
         this.textField("handoffsDir", t["settings.handoffsDir.name"], t["settings.handoffsDir.desc"]),
         this.textField("hubSuffix", t["settings.hubSuffix.name"], t["settings.hubSuffix.desc"]),
         this.textField("handoffPrompt", t["settings.handoffPrompt.name"], t["settings.handoffPrompt.desc"]),
+        this.toggleField("autoHandoff", t["settings.autoHandoff.name"], t["settings.autoHandoff.desc"]),
+        this.optionalMinutesField("autoHandoffCloseMin", t["settings.autoHandoffCloseMin.name"], t["settings.autoHandoffCloseMin.desc"]),
+        this.textField("autoHandoffText", t["settings.autoHandoffText.name"], t["settings.autoHandoffText.desc"]),
         this.textField("indexFile", t["settings.indexFile.name"], t["settings.indexFile.desc"]),
         this.numberField("lintAfterDays", t["settings.lintAfterDays.name"], t["settings.lintAfterDays.desc"]),
         this.textField("dailyDir", t["settings.dailyDir.name"], t["settings.dailyDir.desc"]),
@@ -649,7 +658,7 @@ export class CockpitSettingTab extends PluginSettingTab {
             if (invalid) t.setValue(String(this.store.settings()[key]));
           });
         };
-        if (key === "continuePrompt" || key === "handoffPrompt") setting.addTextArea(configure);
+        if (key === "continuePrompt" || key === "handoffPrompt" || key === "autoHandoffText") setting.addTextArea(configure);
         else setting.addText(configure);
         this.addReset(setting, key);
       },
@@ -694,6 +703,34 @@ export class CockpitSettingTab extends PluginSettingTab {
           });
           t.inputEl.addEventListener("blur", () => {
             if (invalid) t.setValue(String(this.store.settings()[key]));
+          });
+        });
+        this.addReset(setting, key);
+      },
+    };
+  }
+
+  /** Ganze Minuten oder leer (schreibt null); sonst wie ein Textfeld mit Prüfung beim Verlassen. */
+  private optionalMinutesField(key: "autoHandoffCloseMin", name: string, desc: string): SettingGroupItem {
+    return {
+      name,
+      desc,
+      render: (setting) => {
+        setting.setName(name).setDesc(desc);
+        this.clearError(setting);
+        const shown = () => { const v = this.store.settings()[key]; return v === null ? "" : String(v); };
+        setting.addText((t) => {
+          t.setValue(shown());
+          let invalid = false;
+          t.inputEl.addEventListener("change", () => {
+            const raw = t.getValue().trim();
+            // Leer heißt nie; alles andere geht als Zahl (Text ergibt NaN) an die Prüfung, die den Grund nennt.
+            const result = this.store.updateSetting(key, raw === "" ? null : parseNumberInput(raw));
+            invalid = !result.ok;
+            this.show(setting, desc, result, shown());
+          });
+          t.inputEl.addEventListener("blur", () => {
+            if (invalid) t.setValue(shown());
           });
         });
         this.addReset(setting, key);

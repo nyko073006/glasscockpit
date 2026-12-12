@@ -59,15 +59,26 @@ export class NewSessionModal extends LocalizedSuggestModal<SessionChoice> {
 
   /** „claude (Vault)“ steht vor den Projekten, offene Handoffs („Weiter“) stehen davor: Enter ohne Eingabe nimmt den obersten Eintrag, bei offenen Handoffs also „Weiter“, sonst den Vault. */
   protected sameItem(a: SessionChoice, b: SessionChoice): boolean {
+    if (a.catalog || b.catalog) return a.catalog === b.catalog;
     return a.cwd === b.cwd && a.handoff?.path === b.handoff?.path && a.baseName === b.baseName;
   }
 
   protected orderedSuggestions(query: string): FuzzyMatch<SessionChoice>[] {
     const r = vaultFirst(super.orderedSuggestions(query), this.deps.vaultPath(), (m) => m.item.cwd);
-    return [...r.filter((m) => m.item.handoff), ...r.filter((m) => !m.item.handoff)];
+    const catalog = r.filter(match => match.item.catalog);
+    if (catalog.length) {
+      const rank = new Map(this.handoffs.map((choice, index) => [choice, index]));
+      catalog.sort((a, b) => rank.get(a.item)! - rank.get(b.item)!);
+    }
+    return [...catalog, ...r.filter(m => m.item.handoff), ...r.filter(m => !m.item.catalog && !m.item.handoff)];
   }
 
   getItemText(item: SessionChoice): string {
+    if (item.catalog) {
+      const origins = item.catalog.origins.map(origin => origin.source === "vault" ? this.t["dialog.catalogVault"] :
+        this.t["dialog.catalogWorktree"](origin.cwd.split(/[\\/]/).pop() || origin.cwd));
+      return item.label + " · " + [...new Set(origins)].join(", ");
+    }
     const h = item.handoff;
     if (h?.project !== undefined) return handoffLabel(h.project, h.task ?? "", h.repoMissing, this.t);
     const name = this.deps.programName;

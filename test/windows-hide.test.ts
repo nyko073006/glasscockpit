@@ -68,9 +68,11 @@ const callsByFile = (): Map<string, Call[]> =>
   new Map(hostFiles().map((f) => [relativeToRoot(f), processCalls(readFileSync(f, "utf8"))] as const).filter(([, calls]) => calls.length > 0));
 
 describe("windowsHide an jedem Prozessaufruf in src/host (Abend 42)", () => {
-  it("Positivprobe: die Suche findet genau die heute gezählten Aufrufe (Abend 44: 12 in 10 Dateien, Abend 43 waren es 11 in 9 am Stand 70b2df8)", () => {
+  it("Positivprobe: die Suche findet genau die heute gezählten Aufrufe (Abend 55: 16 in 12 Dateien)", () => {
     const erwartet: Record<string, number> = {
-      "src/host/git-pull.ts": 1,
+      "src/host/git-pull.ts": 3,
+      "src/host/handoff-project.ts": 1,
+      "src/host/handoff-transfer.ts": 1,
       "src/host/native-download.ts": 1,
       "src/host/win-kill.ts": 1,
       "src/host/repo-status.ts": 3,
@@ -83,7 +85,7 @@ describe("windowsHide an jedem Prozessaufruf in src/host (Abend 42)", () => {
     };
     const gefunden = new Map([...callsByFile()].map(([datei, calls]) => [datei, calls.length] as const));
     expect(Object.fromEntries([...gefunden].sort())).toEqual(Object.fromEntries(Object.entries(erwartet).sort()));
-    expect([...gefunden.values()].reduce((n, anzahl) => n + anzahl, 0)).toBe(12);
+    expect([...gefunden.values()].reduce((n, anzahl) => n + anzahl, 0)).toBe(16);
   });
   it("jede Datei in src/host mit Import aus child_process hat Fundstellen, und jede Datei mit Fundstellen importiert es", () => {
     const IMPORT = /(?:from\s*|require\s*\(\s*)["'](?:node:)?child_process["']/;

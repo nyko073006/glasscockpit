@@ -14,7 +14,8 @@ describe("Abend 18 Signale: Verdrahtung (Host nur per Textprüfung, echte Wirkun
   });
   it("eine Frage, während die Sitzung schon auf Antwort wartet, meldet nichts (vor activity, Telegram, Ton, Banner)", () => {
     // Abend 28: Der Rumpf von onAttention heißt jetzt notifyAttention; onAttention reicht eine Frage unverändert dorthin durch.
-    expect(view).toMatch(/private notifyAttention\(signal: AttentionSignal\): void \{\s*if \(this\.sessionId !== null && repeatsQuestion\(this\.deps\.activity\.lastSignal\(this\.sessionId\), signal\)\) return;/);
+    // Abend 54: Davor darf nur die Meldung eines done an die automatische Übergabe stehen (Fragen erreichen sie nie).
+    expect(view).toMatch(/private notifyAttention\(signal: AttentionSignal\): void \{\s*(?:\/\/[^\n]*\n\s*if \(signal === "done" && this\.sessionId !== null\) this\.deps\.autoHandoff\?\.done\(this\.sessionId\);\s*)?if \(this\.sessionId !== null && repeatsQuestion\(this\.deps\.activity\.lastSignal\(this\.sessionId\), signal\)\) return;/);
     expect(main).toMatch(/lastSignal: \(sessionId\) => this\.activity\.get\(sessionId\)\?\.signal/);
   });
   it("busy löst keine Benachrichtigung aus: onAttention bekommt nur done und question", () => {

@@ -78,11 +78,15 @@ function buildHooks(entry: (action: HookSpec["action"]) => Record<string, unknow
 }
 
 /** JSON für `claude --settings`: die Hook-Tabelle mit Shell-Befehlen. extra (Abend 33): weitere Schlüssel wie permissions und sandbox; hooks gewinnt immer. */
-export function hookSettings(extra: Readonly<Record<string, unknown>> = {}): string {
-  return JSON.stringify({
-    ...extra,
-    hooks: buildHooks((action) => ({ type: "command", command: action === "session" ? sessionHookCommand() : hookCommand(action) })),
-  });
+export function hookSettings(
+  extra: Readonly<Record<string, unknown>> = {},
+  additional: readonly { event: string; command: string }[] = [],
+): string {
+  const hooks = buildHooks(action => ({ type: "command", command: action === "session" ? sessionHookCommand() : hookCommand(action) }));
+  for (const { event, command } of additional) {
+    (hooks[event] ??= []).push({ hooks: [{ type: "command", command }] });
+  }
+  return JSON.stringify({ ...extra, hooks });
 }
 
 /**

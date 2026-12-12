@@ -72,7 +72,7 @@ Useful commands in the English palette:
 
 | Command | What it does |
 |---|---|
-| New session | Choose a program and folder. Claude also offers open handoffs. |
+| New session | Choose a program and folder. Claude offers open handoffs. On macOS, Codex also offers handoffs from approved projects. |
 | New Claude session, New Claude session in home folder | Start Claude in the vault or home folder. |
 | New Codex session | Choose a folder and start Codex. |
 | New session with a custom command | Choose one of your saved command lines and a folder. |
@@ -153,7 +153,45 @@ naechster_auftrag: Short description of the next task
 
 The hub note may name the project's repo folder with `repo: ~/path/to/repo`. `~` is your home folder. Without `repo`, or if the folder does not exist, the session starts in the vault and the entry says so.
 
-Per project the newest open handoff counts. The field "Neue Sitzung" on the dashboard shows "N offen". The new-session menu lists each one as "Weiter" above the normal entries, and Enter without typing picks the top entry. The plugin sets `status: aufgenommen` (and `aufgenommen: <date>`) only once the session is running, so a failed start leaves the handoff open.
+In the existing Claude menu, the newest open handoff per project is listed. The field "Neue Sitzung" on the dashboard shows "N offen". The new-session menu lists each one as "Weiter" above the normal entries, and Enter without typing picks the top entry. The plugin sets `status: aufgenommen` (and `aufgenommen: <date>`) only once the session is running, so a failed start leaves the handoff open.
+
+### Continue in a fresh chat on macOS
+
+In the handoff settings, allow the absolute path of each main Git repository. Link the project hub to that repository and configure the hub, handoff and daily-note folders. Separate multiple approved projects or additional vault-relative hub folders with semicolons.
+
+Repositories under root folders need no entry of their own. The switch "Handoff for repos under root folders" is on by default: every main Git repository under the project folder, at any depth, is then approved for handoffs. After updating, this applies to everyone who has set a project folder. Add other roots under "Handoff root folders" (absolute paths, separated by semicolons, `~` for your home). The root folder itself, `/`, your home folder and any folder above it never count. Folders without Git, and worktrees whose main repository lies outside, stay blocked unless they are on the list. Turn the switch off to rely on the list alone.
+
+If an approved repository has no hub of its own, the handoff fails until you enter the vault path of a hub note under "Fallback hub for handoffs". The handoff then writes there. The note must end with the hub suffix and must not sit in an excluded folder.
+
+In a Claude Code or Codex tab, ask “Continue this task in a new chat.” You may specify the target program or ask to continue in the main repository. By default the next chat uses the current program and working folder. The source chat stays open. Approve ordinary CLI permission requests when you want to proceed. The handoff records the next task in the project and vault and adds a summary to the daily note. The vault handoff is marked as taken once the new chat acknowledges the initial prompt. If receipt is uncertain, check the target tab before starting another chat.
+
+To choose a handoff yourself, open **Glasscockpit: New Codex session** in the command palette or choose **New session → Codex**. Then select the vault note or worktree file. Historical worktree handoffs remain available. When several worktrees match, choose the intended directory. Without a recorded next task, the new chat is asked to summarize the file. Automatic transfer and confirmed Codex handoff starts are available on macOS only.
+
+#### Approve the two handoff tools
+
+Claude Code normally asks before running the tools. To allow just these two tools permanently, add these entries to the existing `permissions.allow` list in your Claude Code settings. [Claude Code permissions](https://code.claude.com/docs/en/permissions)
+
+```json
+["mcp__glasscockpit_handoff__handoff_begin", "mcp__glasscockpit_handoff__handoff_complete"]
+```
+
+Codex asks you to review new or changed hook definitions. Check the hooks added by Glasscockpit before trusting them. In testing, an unchanged, trusted definition carried over to the next tab.
+
+**Optional for a dedicated Codex profile:** If you launch Obsidian with a separate `CODEX_HOME` exclusively for Glasscockpit, add the following rules to that profile’s `config.toml`. The plugin supplies the local MCP transport at launch. A standalone Codex invocation with only these two tables fails because its transport definition is missing. Keep individual approvals in your general Codex profile. [Codex configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference)
+
+```toml
+[mcp_servers.glasscockpit_handoff.tools.handoff_begin]
+approval_mode = "approve"
+
+[mcp_servers.glasscockpit_handoff.tools.handoff_complete]
+approval_mode = "approve"
+```
+
+### Automatic handoff when the context is full (macOS)
+
+Turn on "Hand off automatically when the context is full" in the Dashboard section of the settings (off by default). When a Claude session ends a reply above the handoff threshold (`contextHandoff`, 175,000 tokens by default), the cockpit sends the handoff text to that session. Claude then continues the work in a new chat as described above. The new tab opens in the background, so the tab you are looking at stays in front and keeps the keyboard. Once the new chat has confirmed its start, the old tab closes after the set number of minutes (15 by default, empty = never).
+
+The cockpit only triggers when your input line is empty and no question is open. It does not trigger in the first reply of a chat or right after a new chat started with a large handoff. If Claude has already handed off on its own after crossing the threshold, the cockpit does not trigger. If you type in the old tab after the handoff text, it stays open. This needs the cockpit's status line script, which writes the context size. After reloading Obsidian, a pending close is dropped and the old tab stays open.
 
 ## Minimum contrast in the terminal
 

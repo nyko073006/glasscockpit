@@ -4,7 +4,8 @@ import type { Texts } from "./texts/en";
 
 export type PullResult =
   | { ok: true }
-  | { ok: false; stderr: string; code?: number | null; timedOut?: boolean; notFound?: boolean; noVault?: boolean };
+  | { ok: false; stderr: string; code?: number | null; timedOut?: boolean; notFound?: boolean; noVault?: boolean;
+      cloud?: { count: number; freeBytes: number | null } };
 
 export type PullStatus = "idle" | "running" | "ok" | "error" | "no-repo" | "unset";
 
@@ -19,14 +20,23 @@ export interface PullSnapshot {
 /** Kurztext eines Fehlschlags: git fehlt, Zeitüberschreitung, erste nicht-leere stderr-Zeile, sonst der Exit-Code. */
 function pullReason(result: PullResult): string | Reason {
   if (result.ok) return "";
+  const cloud = result.cloud;
+  if (cloud) {
+    const git = pullReason({ ...result, cloud: undefined });
+    return (t) => {
+      const freeGb = cloud.freeBytes === null ? null : (cloud.freeBytes / 1e9).toLocaleString(t["dashboard.pull.locale"], {
+        minimumFractionDigits: 1, maximumFractionDigits: 1,
+      });
+      return t["dashboard.pull.cloud"](cloud.count, freeGb, typeof git === "function" ? git(t) : git);
+    };
+  }
   if (result.noVault) return (t) => t["dashboard.pull.noVault"];
   if (result.notFound) return (t) => t["dashboard.pull.gitMissing"];
   if (result.timedOut) return (t) => t["dashboard.pull.timeout"](GIT_PULL_TIMEOUT_MS / 1000);
   const lines = result.stderr.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
   // `--ff-only` bei auseinandergelaufenen Ständen schickt erst mehrere hint:-Zeilen, der Grund steht danach.
   const line = lines.find((l) => !l.startsWith("hint:")) ?? lines[0];
-  if (line !== undefined) return line;
-  return (t) => t["dashboard.pull.exit"](String(result.code ?? t["dashboard.pull.unknown"]));
+  return line ?? ((t) => t["dashboard.pull.exit"](String(result.code ?? t["dashboard.pull.unknown"])));
 }
 
 export function errorText(result: PullResult, t = texts("de")): string {

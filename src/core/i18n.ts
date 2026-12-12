@@ -23,7 +23,7 @@ export function texts(lang: Language): Texts {
 export function contentSettings(stored: CockpitSettings, language: Language): CockpitSettings {
   const result = { ...stored };
   const t = texts(language);
-  for (const key of ["focusHeading", "tasksAddHeading", "continuePrompt", "handoffPrompt"] as const) {
+  for (const key of ["focusHeading", "tasksAddHeading", "continuePrompt", "handoffPrompt", "autoHandoffText"] as const) {
     const entry = `content.${key}` as const;
     if (stored[key] === de[entry] || stored[key] === en[entry]) result[key] = t[entry];
   }

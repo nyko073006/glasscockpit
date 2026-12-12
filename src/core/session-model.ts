@@ -1,3 +1,4 @@
+import { parseHandoffTransfers, type HandoffRecord } from "./handoff-transfer";
 import { tabTitle } from "./claude-launch";
 import { type Reason, texts } from "./i18n";
 import type { Texts } from "./texts/en";
@@ -73,7 +74,11 @@ export interface CockpitData {
   schemaVersion: 1; sessions: SessionRecord[]; settings: CockpitSettings; recentSkills: string[]; openAtUnload: string[]; dashboardAtUnload: DashboardMemo;
   /** Erledigt-Stand der Karte „Heute“ (Abend 44); null = nichts gespeichert. */
   briefingDone: BriefingDone | null; remindersDone: RemindersDone | null; tasksDone: TasksDone | null;
+  handoffTransfers?: HandoffRecord[];
+  /** Abend 54: je Cockpit-Sitzung die Claude-ID, für die die automatische Übergabe schon ausgelöst wurde. */
+  autoHandoffs?: Record<string, AutoHandoffFired>;
 }
+export interface AutoHandoffFired { claudeId: string; at: string }
 
 export function emptyData(): CockpitData {
   return { schemaVersion: 1, sessions: [], settings: { ...DEFAULT_SETTINGS }, recentSkills: [], openAtUnload: [], dashboardAtUnload: null, briefingDone: null, remindersDone: null, tasksDone: null };
@@ -152,6 +157,19 @@ function parseRemindersDone(v: unknown): RemindersDone | null {
   return { date: o.date, items: items.slice(0, TODAY_DONE_MAX) };
 }
 
+/** Ausgelöste automatische Übergaben (Abend 54): Einträge zu unbekannten Sitzungen und kaputte Werte fallen still weg. */
+function parseAutoHandoffs(v: unknown, known: ReadonlySet<string>): Record<string, AutoHandoffFired> {
+  const o = asObject(v);
+  const out: Record<string, AutoHandoffFired> = {};
+  if (o === null) return out;
+  for (const [id, entry] of Object.entries(o)) {
+    const e = asObject(entry);
+    if (!known.has(id) || e === null || !isText(e.claudeId)) continue;
+    out[id] = { claudeId: e.claudeId, at: typeof e.at === "string" ? e.at : "" };
+  }
+  return out;
+}
+
 /** Liest data.json. Nie werfen: kaputt heißt Vorgaben plus Grund. */
 export function parseData(raw: unknown): ParseResult {
   if (raw === undefined || raw === null) return { data: emptyData(), reason: null };
@@ -184,8 +202,10 @@ export function parseData(raw: unknown): ParseResult {
   }
   const { settings, invalid } = parseSettings(obj.settings);
   if (invalid.length > 0) reasons.push((t) => t["main.dataSettings"](invalid.join(", ")));
+  const handoffTransfers = parseHandoffTransfers(obj.handoffTransfers);
+  const autoHandoffs = parseAutoHandoffs(obj.autoHandoffs, new Set(sessions.map((s) => s.id)));
   return {
-    data: { schemaVersion: 1, sessions, settings, recentSkills: parseRecents(obj.recentSkills), openAtUnload: parseIdList(obj.openAtUnload), dashboardAtUnload: parseDashboardMemo(obj.dashboardAtUnload), briefingDone: parseBriefingDone(obj.briefingDone), remindersDone: parseRemindersDone(obj.remindersDone), tasksDone: parseTasksDone(obj.tasksDone) },
+    data: { schemaVersion: 1, sessions, settings, recentSkills: parseRecents(obj.recentSkills), openAtUnload: parseIdList(obj.openAtUnload), dashboardAtUnload: parseDashboardMemo(obj.dashboardAtUnload), briefingDone: parseBriefingDone(obj.briefingDone), remindersDone: parseRemindersDone(obj.remindersDone), tasksDone: parseTasksDone(obj.tasksDone), ...(handoffTransfers.length > 0 ? { handoffTransfers } : {}), ...(Object.keys(autoHandoffs).length > 0 ? { autoHandoffs } : {}) },
     reason: reasons.length > 0 ? (t) => reasons.map((reason) => reason(t)).join("; ") : null,
   };
 }

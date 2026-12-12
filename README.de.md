@@ -72,7 +72,7 @@ Die wichtigsten Befehle in der Palette
 
 | Befehl | Wirkung |
 |---|---|
-| Neue Sitzung | Programm und Ordner wählen. Claude bietet zusätzlich offene Übergaben an. |
+| Neue Sitzung | Programm und Ordner wählen. Claude bietet offene Übergaben an. Auf dem Mac zeigt Codex auch Übergaben aus freigegebenen Projekten. |
 | Neue Claude-Sitzung, … im Home | Claude im Vault oder im Home-Ordner starten. |
 | Neue Codex-Sitzung | Ordner wählen und Codex starten. |
 | Neue Sitzung mit eigenem Befehl | Eine hinterlegte Befehlszeile und den Ordner wählen. |
@@ -156,7 +156,45 @@ naechster_auftrag: Kurzbeschreibung des nächsten Auftrags
 
 Die Hub-Notiz kann den Repo-Ordner des Projekts mit `repo: ~/pfad/zum/repo` nennen. `~` ist dein Home-Ordner. Ohne `repo` oder bei fehlendem Ordner startet die Sitzung im Vault, und der Eintrag sagt das.
 
-Pro Projekt zählt der neueste offene Handoff. Das Feld „Neue Sitzung“ im Dashboard zeigt „N offen“. Das Menü für neue Sitzungen führt jeden als „Weiter“ vor den normalen Einträgen, und Enter ohne Eingabe nimmt den obersten Eintrag. Das Plugin setzt `status: aufgenommen` (und `aufgenommen: <Datum>`) erst, wenn die Sitzung läuft; ein gescheiterter Start lässt den Handoff offen.
+Im bestehenden Claude-Menü zählt pro Projekt der neueste offene Handoff. Das Feld „Neue Sitzung“ im Dashboard zeigt „N offen“. Das Menü für neue Sitzungen führt jeden als „Weiter“ vor den normalen Einträgen, und Enter ohne Eingabe nimmt den obersten Eintrag. Das Plugin setzt `status: aufgenommen` (und `aufgenommen: <Datum>`) erst, wenn die Sitzung läuft; ein gescheiterter Start lässt den Handoff offen.
+
+### Auf dem Mac in einem frischen Chat weiterarbeiten
+
+Gib in den Handoff-Einstellungen den absoluten Pfad jedes erlaubten Git-Hauptrepos an. Verweise im Projekt-Hub auf dieses Repo und richte die Ordner für Hubs, Übergaben und Tagesnotizen ein. Mehrere Hauptrepos oder zusätzliche Vault-relative Hub-Ordner trennst du durch Semikolon.
+
+Repos unter Wurzelordnern brauchen keinen eigenen Eintrag. Der Schalter „Übergabe für Repos unter Wurzelordnern“ ist ab Werk an: Jedes Git-Hauptrepo unter dem Projektordner ist dann für Übergaben frei, egal wie tief es liegt. Das gilt nach dem Update für jeden, der einen Projektordner gesetzt hat. Andere Wurzeln trägst du unter „Übergabe-Wurzelordner“ ein (absolute Pfade, durch Semikolon getrennt, `~` für dein Home). Der Wurzelordner selbst, `/`, dein Home und jeder Ordner darüber zählen nie. Ordner ohne Git und Worktrees, deren Hauptrepo außerhalb liegt, bleiben gesperrt, solange sie nicht in der Liste stehen. Willst du nur die Liste, schalte den Schalter aus.
+
+Hat ein freigegebenes Repo keinen eigenen Hub, scheitert die Übergabe, bis du unter „Rückfall-Hub für Übergaben“ den Vault-Pfad einer Hub-Notiz einträgst. Dorthin schreibt die Übergabe dann. Die Notiz muss auf die Hub-Endung enden und darf nicht in einem ausgeschlossenen Ordner liegen.
+
+Bitte in einem Claude-Code- oder Codex-Tab etwa „Setze diesen Auftrag in einem neuen Chat fort.“ Du kannst das Zielprogramm nennen oder ausdrücklich ins Hauptrepo wechseln. Standardmäßig verwendet der neue Chat das aktuelle Programm und den bisherigen Arbeitsordner. Der Quellchat bleibt offen. Bestätige gewöhnliche Rechteabfragen der CLI, wenn du fortfahren möchtest. Die Übergabe hält den Folgeauftrag im Projekt und im Vault fest und ergänzt die Tagesnotiz. Sobald der neue Chat die erste Nachricht quittiert, gilt die Vault-Übergabe als aufgenommen. Prüfe bei unklarem Empfang den Zieltab, bevor du einen weiteren Chat startest.
+
+Für die manuelle Wahl öffnest du in der Befehlspalette **Glasscockpit: Neue Codex-Sitzung** oder wählst **Neue Sitzung → Codex**. Wähle anschließend die Vault-Notiz oder Worktree-Datei. Auch ältere Worktree-Übergaben stehen zur Auswahl. Passen mehrere Worktrees, wählst du den gewünschten Ordner. Fehlt der Folgeauftrag, bittet die erste Nachricht um eine Zusammenfassung der Datei. Die automatische Übergabe und der bestätigte Codex-Start aus einer Übergabe stehen nur auf macOS zur Verfügung.
+
+#### Freigaben für die zwei Übergabewerkzeuge
+
+Claude Code fragt normalerweise vor den Werkzeugaufrufen. Um diese zwei Werkzeuge dauerhaft zu erlauben, ergänze die folgenden Einträge in der vorhandenen Liste unter `permissions.allow` in deinen Claude-Code-Einstellungen. [Claude-Code-Berechtigungen](https://code.claude.com/docs/en/permissions)
+
+```json
+["mcp__glasscockpit_handoff__handoff_begin", "mcp__glasscockpit_handoff__handoff_complete"]
+```
+
+Codex zeigt neue oder geänderte Hook-Definitionen zur Prüfung an. Prüfe die für Glasscockpit hinzugefügten Hooks, bevor du ihnen vertraust. Eine unveränderte, bereits bestätigte Definition blieb im nächsten Tab freigegeben.
+
+**Optional für ein separates Codex-Profil:** Startest du Obsidian mit einem eigenen `CODEX_HOME` ausschließlich für Glasscockpit, ergänze in der `config.toml` dieses Profils die folgenden Regeln. Der Plugin-Launcher liefert beim Start den zugehörigen lokalen MCP-Transport. Ein normaler Codex-Start mit diesen beiden Tabellen allein scheitert an der fehlenden Transportdefinition. Behalte in deinem allgemeinen Codex-Profil die normale Einzelabfrage bei. [Codex-Konfigurationsreferenz](https://learn.chatgpt.com/docs/config-file/config-reference)
+
+```toml
+[mcp_servers.glasscockpit_handoff.tools.handoff_begin]
+approval_mode = "approve"
+
+[mcp_servers.glasscockpit_handoff.tools.handoff_complete]
+approval_mode = "approve"
+```
+
+### Automatisch übergeben bei vollem Kontext (macOS)
+
+Schalte in den Einstellungen im Abschnitt „Dashboard“ „Automatisch übergeben bei vollem Kontext“ ein (Vorgabe aus). Beendet eine Claude-Sitzung eine Antwort über der Handoff-Schwelle (`contextHandoff`, Vorgabe 175.000 Tokens), schickt das Cockpit den Übergabetext an diese Sitzung. Claude setzt die Arbeit dann wie oben beschrieben in einem neuen Chat fort. Der neue Tab öffnet im Hintergrund: Der Tab, den du gerade ansiehst, bleibt vorn und behält die Tastatur. Hat der neue Chat seinen Start bestätigt, schließt der alte Tab nach der eingestellten Zahl Minuten (Vorgabe 15, leer = nie).
+
+Das Cockpit löst nur aus, wenn die Eingabezeile leer ist und keine Rückfrage offen ist. Es löst nicht in der ersten Antwort eines Chats aus und nicht gleich nach dem Start eines neuen Chats mit großem Handoff. Hat Claude nach Erreichen der Schwelle schon selbst übergeben, löst das Cockpit nicht aus. Tippst du nach dem Übergabetext im alten Tab, bleibt er offen. Voraussetzung ist das Statuszeilen-Skript des Cockpits, das die Kontextgröße schreibt. Nach dem Neuladen von Obsidian entfällt ein ausstehendes Schließen, der alte Tab bleibt offen.
 
 ## Mindestkontrast im Terminal
 

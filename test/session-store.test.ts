@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SessionStore } from "../src/core/session-store";
-import type { CockpitData, SessionRecord } from "../src/core/session-model";
+import { parseData, type CockpitData, type SessionRecord } from "../src/core/session-model";
 import { DEFAULT_SETTINGS, validateSetting } from "../src/core/settings";
 import { texts, type Reason } from "../src/core/i18n";
 import { FakeTimers } from "./helpers/fakes";
@@ -28,19 +28,21 @@ describe("Sprachabhängige Inhaltsvorgaben", () => {
     expect(english.tasksAddHeading).toBe("Today");
     expect(english.handoffPrompt).toBe("Handoff: {datei}\nNext task: {auftrag}");
     expect(english.continuePrompt).toContain("Read the latest file in {ordner}/");
-    for (const key of ["focusHeading", "tasksAddHeading", "continuePrompt", "handoffPrompt"] as const) {
+    expect(english.autoHandoffText).toBe("The context is full. Continue this in a new chat.");
+    for (const key of ["focusHeading", "tasksAddHeading", "continuePrompt", "handoffPrompt", "autoHandoffText"] as const) {
       store.updateSetting(key, english[key]);
     }
     const headings: string[] = [];
     store.onSettingsChange((s) => headings.push(s.focusHeading));
     store.updateSetting("language", "de");
     expect(headings).toEqual(["Heute dran"]);
+    expect(store.settings().autoHandoffText).toBe("Der Kontext ist voll. Setz das in einem neuen Chat fort.");
     expect(store.settings()).toMatchObject({ ...DEFAULT_SETTINGS, language: "de" });
     await store.flush();
     expect(saves.at(-1)?.settings.focusHeading).toBe("Today's focus");
-    store.updateSettings({ tasksAddHeading: "", focusHeading: " Heute dran ", continuePrompt: "Weiter mit {ordner}", handoffPrompt: " Eigener Auftrag: {auftrag} " });
+    store.updateSettings({ tasksAddHeading: "", focusHeading: " Heute dran ", continuePrompt: "Weiter mit {ordner}", handoffPrompt: " Eigener Auftrag: {auftrag} ", autoHandoffText: "Eigener Text" });
     store.updateSetting("language", "en");
-    expect(store.settings()).toMatchObject({ tasksAddHeading: "", focusHeading: " Heute dran ", continuePrompt: "Weiter mit {ordner}", handoffPrompt: " Eigener Auftrag: {auftrag} " });
+    expect(store.settings()).toMatchObject({ tasksAddHeading: "", focusHeading: " Heute dran ", continuePrompt: "Weiter mit {ordner}", handoffPrompt: " Eigener Auftrag: {auftrag} ", autoHandoffText: "Eigener Text" });
   });
 });
 
@@ -642,4 +644,71 @@ it("übernimmt Codex-Wechsel nur für einen Codex-Eintrag und speichert das Zur�
   expect(store.setCodexSessionId("codex", null)).toBe(true);
   await store.flush();
   expect(saves.at(-1)?.sessions[1]).not.toHaveProperty("codexSessionId");
+});
+
+describe("SessionStore: ausgelöste automatische Übergabe (Abend 54, Task 3)", () => {
+  const ID1 = "11111111-1111-4111-8111-111111111111";
+  const ID2 = "22222222-2222-4222-8222-222222222222";
+  const roh = (autoHandoffs: unknown) => parseData({ schemaVersion: 1, sessions: [rec("s1"), rec("s2")], settings: {}, autoHandoffs });
+
+  it("liefert null ohne Eintrag und überlebt Speichern und Laden", async () => {
+    const { store, saves } = setup([rec("s1")]);
+    expect(store.autoHandoffFired("s1")).toBeNull();
+    store.setAutoHandoffFired("s1", ID1, Date.UTC(2026, 11, 11, 10, 0, 0));
+    expect(store.autoHandoffFired("s1")).toBe(ID1);
+    await store.flush();
+    const gespeichert = saves[saves.length - 1].autoHandoffs;
+    expect(gespeichert?.s1.claudeId).toBe(ID1);
+    expect(gespeichert?.s1.at).toBe("2026-12-11T10:00:00.000Z");
+    const geladen = parseData(JSON.parse(JSON.stringify(saves[saves.length - 1])));
+    expect(geladen.reason).toBeNull();
+    expect(new SessionStore(geladen.data, async () => undefined, new FakeTimers(), 300).autoHandoffFired("s1")).toBe(ID1);
+  });
+  it("speichert ohne Eintrag kein Feld", async () => {
+    const { store, saves } = setup([rec("s1")]);
+    store.useSkill("x");
+    await store.flush();
+    expect("autoHandoffs" in saves[saves.length - 1]).toBe(false);
+  });
+  it("lässt Einträge zu unbekannten Sitzungen beim Laden weg", () => {
+    const r = roh({ s1: { claudeId: ID1, at: "t" }, fort: { claudeId: ID2, at: "t" } });
+    expect(Object.keys(r.data.autoHandoffs ?? {})).toEqual(["s1"]);
+    expect(r.reason).toBeNull();
+  });
+  it("verwirft kaputte Werte ohne Kaputt-Hinweis", () => {
+    const r = roh({ s1: "text", s2: { claudeId: 5, at: "t" } });
+    expect(r.data.autoHandoffs).toBeUndefined();
+    expect(r.reason).toBeNull();
+    expect(roh([1]).data.autoHandoffs).toBeUndefined();
+    expect(roh(7).reason).toBeNull();
+  });
+  it("gleicher Wert schreibt nicht erneut", async () => {
+    const { store, saves } = setup([rec("s1")]);
+    store.setAutoHandoffFired("s1", ID1, 0);
+    await store.flush();
+    const n = saves.length;
+    store.setAutoHandoffFired("s1", ID1, 0);
+    await store.flush();
+    expect(saves.length).toBe(n);
+  });
+  it("ignoriert unbekannte Sitzungen und entfernt den Eintrag mit der Sitzung", async () => {
+    const { store, saves } = setup([rec("s1")]);
+    store.setAutoHandoffFired("fort", ID1, 0);
+    expect(store.autoHandoffFired("fort")).toBeNull();
+    store.setAutoHandoffFired("s1", ID1, 0);
+    store.remove("s1");
+    expect(store.autoHandoffFired("s1")).toBeNull();
+    await store.flush();
+    expect(saves[saves.length - 1].autoHandoffs).toBeUndefined();
+  });
+  it("prune behält Einträge der behaltenen und entfernt die der entfernten Sitzungen", async () => {
+    const { store, saves } = setup([rec("s1"), rec("s2")]);
+    store.setAutoHandoffFired("s1", ID1, 0);
+    store.setAutoHandoffFired("s2", ID2, 0);
+    expect(store.prune(["s1"])).toBe(1);
+    expect(store.autoHandoffFired("s1")).toBe(ID1);
+    expect(store.autoHandoffFired("s2")).toBeNull();
+    await store.flush();
+    expect(Object.keys(saves[saves.length - 1].autoHandoffs ?? {})).toEqual(["s1"]);
+  });
 });

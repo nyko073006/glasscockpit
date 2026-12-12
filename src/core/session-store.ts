@@ -1,10 +1,11 @@
 import { contentSettings, resolveLanguage, texts, type Language, type Reason } from "./i18n";
 import type { Texts } from "./texts/en";
 import { asError } from "./as-error";
+import { HandoffTransfer, type CommitHandoff, type HandoffRecord } from "./handoff-transfer";
 import { SAVE_DEBOUNCE_MS, TODAY_DONE_MAX } from "./constants";
 import {
   addSession, pruneUnused, removeSession, renameSession, setClaudeId, isUuid,
-  type BriefingDone, type Change, type CockpitData, type DashboardMemo, type ReminderDone, type RemindersDone, type SessionRecord, type TasksDone,
+  type AutoHandoffFired, type BriefingDone, type Change, type CockpitData, type DashboardMemo, type ReminderDone, type RemindersDone, type SessionRecord, type TasksDone,
 } from "./session-model";
 import { pushRecent } from "./recents";
 import { DEFAULT_SETTINGS, applyDependencies, dependencyReason, normalizeSetting, validateSetting, type CockpitSettings } from "./settings";
@@ -27,6 +28,10 @@ export class SessionStore {
   private briefingState: BriefingDone | null;
   private remindersState: RemindersDone | null;
   private tasksState: TasksDone | null;
+  private handoffRecords: HandoffRecord[];
+  private autoFired: Record<string, AutoHandoffFired>;
+  private reservingTarget: string | null = null;
+  readonly handoffs: HandoffTransfer;
   private readonly recentsListeners = new Set<() => void>();
   private readonly todayListeners = new Set<() => void>();
   private readonly changeListeners = new Set<(id: string | null) => void>();
@@ -34,21 +39,27 @@ export class SessionStore {
   private timer: unknown = null;
   private dirty = false;
   private inflight: Promise<void> = Promise.resolve();
+  private handoffBarrier: Promise<void> | null = null;
 
   private readonly hostLanguage: () => string;
-  private readonly save: (data: CockpitData) => Promise<void>;
+  private readonly save: (data: CockpitData, confirmOnDisk: boolean) => Promise<void>;
   private readonly timers: TimerApi;
   private readonly delayMs: number;
   private readonly onSaveError?: (fehler: unknown) => void;
 
   constructor(
     initial: CockpitData,
-    save: (data: CockpitData) => Promise<void>,
+    save: (data: CockpitData, confirmOnDisk: boolean) => Promise<void>,
     timers: TimerApi,
     delayMs: number = SAVE_DEBOUNCE_MS,
     onSaveError?: (fehler: unknown) => void,
     hostLanguage: () => string = () => "de",
   ) {
+    this.handoffRecords = (initial.handoffTransfers ?? []).map((record) => ({ ...record }));
+    this.handoffs = new HandoffTransfer(
+      () => this.handoffRecords, (transition) => this.commitHandoff(transition), (id) => this.get(id) !== null,
+    );
+    this.autoFired = Object.fromEntries(Object.entries(initial.autoHandoffs ?? {}).map(([id, e]) => [id, { ...e }]));
     this.hostLanguage = hostLanguage;
     this.save = save;
     this.timers = timers;
@@ -131,6 +142,14 @@ export class SessionStore {
     this.schedule();
     for (const cb of [...this.todayListeners]) cb();
   }
+  /** Claude-ID, für die die automatische Übergabe dieser Sitzung schon ausgelöst wurde (Abend 54), sonst null. */
+  autoHandoffFired(id: string): string | null { return this.autoFired[id]?.claudeId ?? null; }
+  /** Vermerkt „ausgelöst“ dauerhaft. Unbekannte Sitzung oder gleicher Wert: nichts tun. Die Zeit kommt von außen (`nowMs`), `at` nur zur Nachvollziehbarkeit. */
+  setAutoHandoffFired(id: string, claudeId: string, nowMs: number): void {
+    if (this.get(id) === null || this.autoFired[id]?.claudeId === claudeId) return;
+    this.autoFired = { ...this.autoFired, [id]: { claudeId, at: new Date(nowMs).toISOString() } };
+    this.schedule();
+  }
   openAtUnload(): string[] { return [...this.openList]; }
   /** Merkzettel der offenen Tabs (Abend 19c). Gleiche Liste: kein Speichern. */
   setOpenAtUnload(ids: readonly string[]): void {
@@ -151,7 +170,10 @@ export class SessionStore {
   language(): Language { return resolveLanguage(this.current.language, this.hostLanguage()); }
   settings(): CockpitSettings { return contentSettings(this.current, this.language()); }
 
-  add(record: SessionRecord, t: Texts = texts("de")): Change { return this.apply(addSession(this.sessions, record, t), record.id); }
+  add(record: SessionRecord, t: Texts = texts("de")): Change {
+    if (this.reservingTarget === record.id) return { ok: false, reason: t["main.alreadyExists"] };
+    return this.apply(addSession(this.sessions, record, t), record.id);
+  }
   rename(id: string, name: string, t: Texts = texts("de")): Change { return this.apply(renameSession(this.sessions, id, name, t), id); }
 
   /** Neue Claude-Unterhaltung für diesen Eintrag (Fortsetzen aus oder „frisch starten“); die Cockpit-id bleibt. */
@@ -169,12 +191,20 @@ export class SessionStore {
 
   remove(id: string): void {
     if (this.get(id) === null) return;
+    this.dropAutoFired(id);
     this.apply({ ok: true, sessions: removeSession(this.sessions, id) }, id);
+  }
+
+  private dropAutoFired(id: string): void {
+    if (!(id in this.autoFired)) return;
+    const { [id]: _weg, ...rest } = this.autoFired;
+    this.autoFired = rest;
   }
 
   prune(referenced: Iterable<string>): number {
     const kept = pruneUnused(this.sessions, referenced);
     const removed = this.sessions.length - kept.length;
+    if (removed > 0) for (const s of this.sessions) if (!kept.includes(s)) this.dropAutoFired(s.id);
     if (removed > 0) this.apply({ ok: true, sessions: kept }, null);
     return removed;
   }
@@ -227,7 +257,7 @@ export class SessionStore {
       this.timer = null;
     }
     if (this.dirty) this.write();
-    await this.inflight;
+    await (this.handoffBarrier ?? this.inflight);
   }
 
   private apply(change: Change, id: string | null): Change {
@@ -249,19 +279,64 @@ export class SessionStore {
 
   private write(): void {
     this.dirty = false;
-    const data: CockpitData = { schemaVersion: 1, sessions: [...this.sessions], settings: { ...this.current }, recentSkills: [...this.recents], openAtUnload: [...this.openList], dashboardAtUnload: this.dashboardMemo === null ? null : { ...this.dashboardMemo }, 
+    if (this.handoffBarrier !== null) {
+      void this.behindHandoffBarrier(() => this.saveSnapshot(this.handoffRecords));
+      return;
+    }
+    const result = this.saveSnapshot(this.handoffRecords);
+    this.inflight = Promise.all([this.inflight, result]).then(() => undefined);
+  }
+
+  private commitHandoff: CommitHandoff = (transition) => this.behindHandoffBarrier(async () => {
+    const result = transition(this.handoffRecords);
+    if (!result.ok) return result;
+    const transfer = { ...result.transfer };
+    if (result.changed) {
+      const records = [...this.handoffRecords];
+      const index = records.findIndex((record) => record.requestId === transfer.requestId);
+      if (index === -1) records.push(transfer);
+      else records[index] = transfer;
+      if (transfer.status === "reserved") this.reservingTarget = transfer.targetId;
+      try {
+        if (!await this.saveSnapshot(records, true)) return { ok: false, reason: "save-failed" };
+        this.handoffRecords = records;
+      } finally {
+        this.reservingTarget = null;
+      }
+    }
+    return { ...result, transfer: { ...transfer } };
+  });
+
+  // Vor einer Übergabe erst ältere Schreibvorgänge abwarten. Neuere beginnen dahinter
+  // und nehmen den zuletzt bestätigten Stand mit. Ohne Barriere schreibt der Store wie bisher.
+  private behindHandoffBarrier<T>(run: () => Promise<T>): Promise<T> {
+    const result = (this.handoffBarrier ?? this.inflight).then(run);
+    const settled = result.then(() => undefined, () => undefined);
+    this.handoffBarrier = settled;
+    void settled.then(() => { if (this.handoffBarrier === settled) this.handoffBarrier = null; });
+    return result;
+  }
+
+  private async saveSnapshot(handoffTransfers: readonly HandoffRecord[], confirmOnDisk = false): Promise<boolean> {
+    const data: CockpitData = { schemaVersion: 1, sessions: [...this.sessions], settings: { ...this.current }, recentSkills: [...this.recents], openAtUnload: [...this.openList], dashboardAtUnload: this.dashboardMemo === null ? null : { ...this.dashboardMemo },
       briefingDone: this.briefingState === null ? null : { date: this.briefingState.date, keys: [...this.briefingState.keys] },
       remindersDone: this.remindersState === null ? null : { date: this.remindersState.date, items: this.remindersState.items.map((i) => ({ ...i })) },
       tasksDone: this.tasksState === null ? null : { date: this.tasksState.date, keys: [...this.tasksState.keys] },
+      ...(Object.keys(this.autoFired).length > 0 ? { autoHandoffs: Object.fromEntries(Object.entries(this.autoFired).map(([id, e]) => [id, { ...e }])) } : {}),
+      ...(handoffTransfers.length > 0 ? { handoffTransfers: handoffTransfers.map((record) => ({ ...record })) } : {}),
     };
-    // Sofort aufrufen (nicht erst in einem Promise-Schritt); inflight sammelt nur, worauf flush wartet.
     let result: Promise<void>;
     try {
-      result = this.save(data);
+      result = this.save(data, confirmOnDisk);
     } catch (fehler) {
       result = Promise.reject(asError(fehler));
     }
-    const settled = result.catch((fehler: unknown) => { this.onSaveError?.(fehler); });
-    this.inflight = Promise.all([this.inflight, settled]).then(() => undefined);
+    try {
+      await result;
+      return true;
+    } catch (fehler) {
+      this.onSaveError?.(fehler);
+      return false;
+    }
   }
 }

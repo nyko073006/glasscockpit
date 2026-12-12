@@ -49,7 +49,7 @@ describe("Nachtrag 43f: Weich scrollen verkabelt", () => {
   it("der Launcher ruft smoothScrollStart genau einmal und reicht das Ergebnis an alle drei Stellen", () => {
     expect(launcher.split("smoothScrollStart(").length - 1).toBe(1);
     expect(launcher).toMatch(/windowsSettings\(\{ \.\.\.start\.exclusion\?\.settings, \.\.\.smooth\.settings \}/);
-    expect(launcher).toMatch(/hookSettings\(\{ \.\.\.start\.exclusion\?\.settings, \.\.\.smooth\.settings \}\)/);
+    expect(launcher).toMatch(/hookSettings\(\{ \.\.\.start\.exclusion\?\.settings, \.\.\.smooth\.settings \},/);
     expect(launcher).toMatch(/buildEnv\([^;]*\.\.\.smooth\.env \}/);
   });
 

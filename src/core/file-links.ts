@@ -283,6 +283,24 @@ function seam(upper: CellRow | null, lower: CellRow | null, hard: boolean): "sof
   return hard && hasText && rowIsFull(upper) ? "hard" : null;
 }
 
+
+/**
+ * Zellbereiche eines Links (Zeichen from bis to ausschließlich der logischen Zeile, ohne Leerraum), je Zeile ein eigener, wo Claude selbst
+ * umbricht und die Folgezeile einrückt: xterm unterstreicht einen Bereich über mehrere Zeilen ab Spalte 1 jeder Folgezeile und
+ * damit die Einrückung mit. Ein Umbruch von xterm (Folgezeile ab Spalte 1) bleibt ein Bereich.
+ */
+export function linkRanges(line: LogicalLine, from: number, to: number): Array<{ start: BufferPos; end: BufferPos }> {
+  const ranges: Array<{ start: BufferPos; end: BufferPos }> = [];
+  for (let i = from; i < to; i++) {
+    const pos = line.positions[i];
+    // Leerraum nie an einem Abschnittsende: Die Wortzeile setzt an Claudes Umbruch ein Leerzeichen auf die leere Randzelle.
+    if (!pos || /\s/.test(line.text[i] ?? "")) continue;
+    const last = ranges[ranges.length - 1];
+    if (last && (pos.y === last.end.y || pos.x === 1)) last.end = pos;
+    else ranges.push({ start: pos, end: pos });
+  }
+  return ranges;
+}
 /**
  * Die logische Zeile um Pufferzeile y (ab 1). Zellen mit Breite 0 (zweite Hälfte breiter Zeichen) entfallen, leere Zellen
  * werden Leerzeichen. Verbunden wird, was xterm als umgebrochen markiert (isWrapped). Mit hard zusätzlich jede Zeile, die bis

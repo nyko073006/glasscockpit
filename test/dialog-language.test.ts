@@ -1,3 +1,6 @@
+import { NewSessionModal } from "../src/host/new-session-modal";
+import { catalogChoices, type CatalogFile } from "../src/core/handoff-catalog";
+import { parse } from "yaml";
 import { Window } from "happy-dom";
 import type { App, FuzzyMatch, WorkspaceLeaf } from "obsidian";
 import { DiffView } from "../src/host/diff-view";
@@ -158,4 +161,21 @@ describe("Sprachwahl in Dialogen und Terminal", () => {
       modal.onClose();
     },
   );
+});
+
+it("zeigt Codex-Handoffs vor Ordnern und übergibt den nach Nummer oder Titel gewählten Ursprung", () => {
+  const file: CatalogFile = { name: "HANDOFF-2026-12-10-Abend-51.md", path: "/p/handoffs/HANDOFF-2026-12-10-Abend-51.md",
+    main: "/p", cwd: "/p", project: "Projekt", source: "worktree", mtime: 0, content: "# Auslieferung" };
+  const old = { ...file, name: "HANDOFF-2026-12-09-Abend-49.md", path: "/p/handoffs/HANDOFF-2026-12-09-Abend-49.md", content: "# Farbwahl" };
+  const deps = { programName: "codex", vaultPath: () => "/vault", projectsRoot: () => "",
+    hiddenDirs: () => "", lastUsed: () => undefined, choose: vi.fn(), dismiss: async () => false };
+  const modal = new NewSessionModal({} as App, { ...deps, handoffs: catalogChoices([old, file], parse) });
+  expect(modal.getSuggestions("")[0].item.catalog?.title).toBe("Auslieferung");
+  for (const query of ["49", "Farbwahl"]) {
+    const selected = modal.getSuggestions(query)[0].item;
+    modal.onChooseItem(selected);
+    expect(deps.choose.mock.lastCall?.[0].catalog.origins[0].path).toBe(old.path);
+  }
+  const empty = new NewSessionModal({} as App, { ...deps, handoffs: [] });
+  expect(empty.getSuggestions("")[0].item.cwd).toBe("/vault");
 });

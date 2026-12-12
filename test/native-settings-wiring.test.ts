@@ -24,7 +24,7 @@ describe("Abend 26 (5): Einstellungen verdrahtet", () => {
 describe("Abend 40 (3): Aufräumen beim Laden verdrahtet", () => {
   it("onload räumt .native-download-* im Plugin-Ordner auf, auf allen Plattformen und ohne zu warten", () => {
     const onload = main.slice(main.indexOf("async onload()"), main.indexOf("onunload()"));
-    expect(onload).toMatch(/const pluginDir = pluginDirOf\(this\.app, this\.manifest\);\s*if \(pluginDir\) \{\s*void cleanupStaleDownloads\(pluginDir\)/);
+    expect(/const pluginDir = pluginDirOf\(this\.app, this\.manifest\);[\s\S]*if \(pluginDir\) \{\s*void cleanupStaleDownloads\(pluginDir\)/.test(onload)).toBe(true);
     expect(onload).toContain("r.inBenutzung > 0");
   });
 });

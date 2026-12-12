@@ -57,6 +57,24 @@ describe("PullState", () => {
 });
 
 describe("errorText", () => {
+  it.each([
+    [{ stderr: "egal", timedOut: true }, "Zeitüberschreitung nach 30 s"],
+    [{ stderr: "hint: nur ein Hinweis" }, "hint: nur ein Hinweis"],
+  ] as const)("erhält bei Cloud-Diagnose den Git-Grund %j", (git, grund) => {
+    expect(errorText({ ok: false, ...git, cloud: { count: 1, freeBytes: null } }))
+      .toBe(`1 Datei ist in die Cloud ausgelagert und ließ sich nicht nachladen. Git: ${grund}`);
+  });
+  it("nennt ausgelagerte Dateien, freien Speicher und die Git-Fehlerzeile", () => {
+    const result = { ok: false, stderr: "hint: a\nerror: far too short", cloud: { count: 3, freeBytes: 400_000_000 } } as const;
+    expect(errorText(result)).toBe("3 Dateien sind in die Cloud ausgelagert und ließen sich nicht nachladen (frei: 0,4 GB). Git: error: far too short");
+    expect(errorText(result, texts("en"))).toBe("3 files are offloaded to the cloud and could not be downloaded (free: 0.4 GB). Git: error: far too short");
+  });
+  it("verwendet bei einer Datei den Singular und lässt unbekannten Speicher weg", () => {
+    expect(errorText({ ok: false, stderr: "…", cloud: { count: 1, freeBytes: null } })).toBe("1 Datei ist in die Cloud ausgelagert und ließ sich nicht nachladen. Git: …");
+  });
+  it("übersetzt den Exit-Text und zeigt auch bei ganzen GB eine Nachkommastelle", () => {
+    expect(errorText({ ok: false, stderr: "", code: 128, cloud: { count: 1, freeBytes: 0 } }, texts("en"))).toBe("1 file is offloaded to the cloud and could not be downloaded (free: 0.0 GB). Git: Git exited with code 128");
+  });
   it("erste nicht-leere Zeile von stderr, getrimmt", () => {
     expect(errorText({ ok: false, stderr: "\n  \n  fatal: nicht möglich  \nzweite" })).toBe("fatal: nicht möglich");
   });

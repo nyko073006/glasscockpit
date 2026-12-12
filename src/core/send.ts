@@ -9,16 +9,31 @@ export interface SendStep {
 
 export type TargetCheck = "ok" | "no-session" | "exited" | "not-claude";
 
+/** Enthält der Text einen Zeilenumbruch (`\r` oder `\n`)? Dann geht er als Paste. */
+function isMultiline(text: string): boolean {
+  return /[\r\n]/.test(text);
+}
+
 /** Text samt Enter an Claude Code. Mehrzeiler als Paste, das Enter folgt nach SEND_ENTER_DELAY_MS. */
 export function buildSend(text: string): SendStep[] {
   if (text === "") return [];
-  if (/[\r\n]/.test(text)) {
+  if (isMultiline(text)) {
     return [
       { data: preparePaste(text), delayMs: 0 },
       { data: "\r", delayMs: SEND_ENTER_DELAY_MS },
     ];
   }
   return [{ data: `${text}\r`, delayMs: 0 }];
+}
+
+/** Text absenden mit getrenntem Enter: Auch Einzeiler gehen ohne `\r`, das Enter folgt nach SEND_ENTER_DELAY_MS. Grund: Claude Code behandelt lange Einzeiler samt `\r` in einem Stück als Einfügen und schluckt das Enter. */
+export function buildSubmit(text: string): SendStep[] {
+  if (text === "") return [];
+  if (isMultiline(text)) return buildSend(text);
+  return [
+    { data: text, delayMs: 0 },
+    { data: "\r", delayMs: SEND_ENTER_DELAY_MS },
+  ];
 }
 
 /** Text ohne Enter einfügen (etwa „/name “ zum Weitertippen). */

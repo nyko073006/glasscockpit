@@ -3,6 +3,7 @@ import { expandHomePath, type Platform } from "./platform-path";
 import { LANGUAGE_SETTINGS, type LanguageSetting, type Reason } from "./i18n";
 import type { Texts } from "./texts/en";
 import {
+  DEFAULT_CLOUD_RETRY_WAIT_SEC,
   DEFAULT_CUSTOM_COMMANDS, DEFAULT_PROGRAM, DEFAULT_LANGUAGE, DEFAULT_ALERT_BANNER, DEFAULT_ALERT_GAP_MS, DEFAULT_BANNER_SECONDS, DEFAULT_HANDOFF_PREFIX, DEFAULT_BRIEFINGS_DIR, DEFAULT_CONTINUE_PROMPT, DEFAULT_PULL_INTERVAL_MIN, DEFAULT_ALERT_SOUND, DEFAULT_MARK_TAB, DEFAULT_MAX_SESSIONS,
   DEFAULT_NOTIFY_ON_DONE, DEFAULT_NOTIFY_ON_QUESTION, DEFAULT_PROJECTS_ROOT, DEFAULT_SOUND_FILE, DEFAULT_QUIET_WHILE_AGENTS, DEFAULT_QUIET_MAX_AGE_MIN, DEFAULT_SHOW_OPEN_TASKS,
   DEFAULT_SKILL_BUTTONS, DEFAULT_TASKS_FILE, DEFAULT_RESUME_CONVERSATIONS, DEFAULT_REOPEN_AFTER_DISABLE, DEFAULT_FONT_SIZE, DEFAULT_SCROLLBACK, DEFAULT_MIN_CONTRAST, DEFAULT_TAB_SHADOW,
@@ -12,7 +13,7 @@ import {
   DEFAULT_TODAY_BRIEFING, DEFAULT_TASKS_ADD_HEADING, DEFAULT_REMINDERS_ENABLED, DEFAULT_REMINDERS_LISTS, DEFAULT_REMINDERS_OVERDUE, DEFAULT_REMINDERS_INTERVAL_MIN,
   DASHBOARD_LAYOUTS, DEFAULT_DASHBOARD_LAYOUT, COCKPIT_CROPS, DEFAULT_COCKPIT_CROP, NEW_SESSION_ORDERS, DEFAULT_NEW_SESSION_ORDER, DEFAULT_HIDDEN_PROJECT_DIRS,
   DEFAULT_CONTEXT_WARN, DEFAULT_CONTEXT_HANDOFF, DEFAULT_CLEARABLE_MIN_CONTEXT_PCT, DEFAULT_CLEARABLE_MIN_PROMPTS, DEFAULT_TOKENS_DAY_MEDIAN, DEFAULT_TOKENS_DAY_P90, DEFAULT_FOCUS_HEADING, DEFAULT_INBOX_DIR,
-  DEFAULT_HUBS_DIR, DEFAULT_HANDOFFS_DIR, DEFAULT_HUB_SUFFIX, DEFAULT_HANDOFF_PROMPT,
+  DEFAULT_HANDOFF_PROJECTS, DEFAULT_HANDOFF_HUB_ROOTS, DEFAULT_HANDOFF_ROOTS_ENABLED, DEFAULT_HANDOFF_PROJECT_ROOTS, DEFAULT_HANDOFF_FALLBACK_HUB, DEFAULT_HUBS_DIR, DEFAULT_HANDOFFS_DIR, DEFAULT_HUB_SUFFIX, DEFAULT_HANDOFF_PROMPT, DEFAULT_AUTO_HANDOFF, DEFAULT_AUTO_HANDOFF_CLOSE_MIN, DEFAULT_AUTO_HANDOFF_TEXT,
   DEFAULT_INDEX_FILE, DEFAULT_LINT_AFTER_DAYS, DEFAULT_DAILY_DIR, DEFAULT_NEXT_EFFORT, DEFAULT_LINT_COMMAND, RADAR_SLOTS, EFFORT_STEPS,
   windowsSoundFile,
 } from "./constants";
@@ -30,7 +31,7 @@ export interface CockpitSettings {
   language: LanguageSetting; projectsRoot: string; newSessionOrder: NewSessionOrder; hiddenProjectDirs: string; maxSessions: number; reopenAfterDisable: boolean; notifyOnDone: boolean; notifyOnQuestion: boolean;
   quietWhileAgents: boolean; quietMaxAgeMin: number; showOpenTasks: boolean;
   markTab: boolean; alertSound: boolean; alertBanner: boolean; soundFile: string; alertGapMs: number; bannerSeconds: number;
-  briefingsDir: string; pullIntervalMin: number; continuePrompt: string;
+  briefingsDir: string; pullIntervalMin: number; cloudRetryWaitSec: number; continuePrompt: string;
   tasksFile: string; skillButtons: number; usagePollSec: number; writeTokensFile: boolean;
   resumeConversations: boolean; fixedPrompt: boolean; smoothScroll: boolean; scrollSpeed: number; scrollMaxPerFrame: number; skipPermissions: boolean; codexSkipPermissions: boolean; claudeExclusion: boolean; claudeExclusionSandbox: boolean; fontSize: number; scrollback: number; minimumContrast: number; tabShadow: boolean;
   ideBridge: boolean; ideDiff: boolean; handoffPrefix: string;
@@ -48,7 +49,8 @@ export interface CockpitSettings {
   todayBriefing: boolean; tasksAddHeading: string; remindersEnabled: boolean; remindersLists: string; remindersOverdue: boolean; remindersIntervalMin: number;
   inboxDir: string; indexFile: string; lintAfterDays: number; dailyDir: string;
   nextEffort: (typeof EFFORT_STEPS)[number]; radars: RadarEntry[]; lintCommand: string;
-  hubsDir: string; handoffsDir: string; hubSuffix: string; handoffPrompt: string;
+  handoffProjects: string; handoffRootsEnabled: boolean; handoffProjectRoots: string; handoffFallbackHub: string; handoffHubRoots: string; hubsDir: string; handoffsDir: string; hubSuffix: string; handoffPrompt: string;
+  autoHandoff: boolean; autoHandoffCloseMin: number | null; autoHandoffText: string;
   /** Abend 41: Shell für Shell-Tabs unter Windows; leer = pwsh.exe, sonst Windows PowerShell. */
   windowsShell: string;
 }
@@ -75,6 +77,7 @@ export const DEFAULT_SETTINGS: CockpitSettings = {
   bannerSeconds: DEFAULT_BANNER_SECONDS,
   briefingsDir: DEFAULT_BRIEFINGS_DIR,
   pullIntervalMin: DEFAULT_PULL_INTERVAL_MIN,
+  cloudRetryWaitSec: DEFAULT_CLOUD_RETRY_WAIT_SEC,
   continuePrompt: DEFAULT_CONTINUE_PROMPT,
   tasksFile: DEFAULT_TASKS_FILE,
   skillButtons: DEFAULT_SKILL_BUTTONS,
@@ -147,10 +150,18 @@ export const DEFAULT_SETTINGS: CockpitSettings = {
   nextEffort: DEFAULT_NEXT_EFFORT,
   radars: [],
   lintCommand: DEFAULT_LINT_COMMAND,
+  handoffProjects: DEFAULT_HANDOFF_PROJECTS,
+  handoffRootsEnabled: DEFAULT_HANDOFF_ROOTS_ENABLED,
+  handoffProjectRoots: DEFAULT_HANDOFF_PROJECT_ROOTS,
+  handoffFallbackHub: DEFAULT_HANDOFF_FALLBACK_HUB,
+  handoffHubRoots: DEFAULT_HANDOFF_HUB_ROOTS,
   hubsDir: DEFAULT_HUBS_DIR,
   handoffsDir: DEFAULT_HANDOFFS_DIR,
   hubSuffix: DEFAULT_HUB_SUFFIX,
   handoffPrompt: DEFAULT_HANDOFF_PROMPT,
+  autoHandoff: DEFAULT_AUTO_HANDOFF,
+  autoHandoffCloseMin: DEFAULT_AUTO_HANDOFF_CLOSE_MIN,
+  autoHandoffText: DEFAULT_AUTO_HANDOFF_TEXT,
   windowsShell: "",
 };
 
@@ -178,6 +189,7 @@ const RANGES = {
   bannerSeconds: [1, 60],
   quietMaxAgeMin: [1, 1440],
   pullIntervalMin: [0, 1440],
+  cloudRetryWaitSec: [0, 300],
   skillButtons: [1, 30],
   usagePollSec: [10, 3600],
   fontSize: [8, 32],
@@ -278,6 +290,7 @@ const CHECKS: { [K in keyof CockpitSettings]: Check } = {
   bannerSeconds: intIn(...RANGES.bannerSeconds),
   briefingsDir: vaultDir,
   pullIntervalMin: intIn(...RANGES.pullIntervalMin),
+  cloudRetryWaitSec: intIn(...RANGES.cloudRetryWaitSec),
   continuePrompt: nonEmpty,
   tasksFile: (v) => {
     if (typeof v !== "string" || stripSlashes(v) === "") return REASON.nonEmpty;
@@ -363,9 +376,18 @@ const CHECKS: { [K in keyof CockpitSettings]: Check } = {
   },
   // Beliebiger Text (Befehl oder Prompt), leer = Lint-Taste aus.
   lintCommand: text,
+  handoffProjects: text,
+  handoffRootsEnabled: flag,
+  handoffProjectRoots: text,
+  handoffFallbackHub: text,
+  handoffHubRoots: text,
   hubsDir: vaultDir,
   handoffsDir: (v) => (typeof v !== "string" ? REASON.text : v.trim() === "" ? null : /[\\/]/.test(v) || v.trim() === "." || v.trim() === ".." ? REASON.folderName : null),
   hubSuffix: (v) => (typeof v === "string" && v.endsWith(".md") ? null : REASON.mdEnd),
+  autoHandoff: flag,
+  // Ganze Zahl 0 bis 1440 oder null (= nie schließen); bewusst nicht in RANGES, damit Ungültiges auf die Vorgabe fällt statt zu klemmen.
+  autoHandoffCloseMin: (v) => (v === null || (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 1440) ? null : (t) => t["settings.reason.intRangeOrEmpty"](0, 1440)),
+  autoHandoffText: nonEmpty,
   handoffPrompt: (v) => (typeof v !== "string" || v.trim() === "" ? REASON.nonEmpty : v.trimStart().startsWith("-") ? REASON.noDash : null),
   windowsShell: text,
   hiddenProjectDirs: text,
@@ -373,7 +395,7 @@ const CHECKS: { [K in keyof CockpitSettings]: Check } = {
 
 const KEYS = Object.keys(CHECKS) as Array<keyof CockpitSettings>;
 
-const TEXT_KEYS: ReadonlyArray<keyof CockpitSettings> = ["defaultProgram", "projectsRoot", "soundFile", "briefingsDir", "tasksFile", "telegramEnvFile", "telegramChatId", "remindersLists", "handoffPrefix", "lintCommand", "hubsDir", "handoffsDir", "windowsShell", "hiddenProjectDirs"];
+const TEXT_KEYS: ReadonlyArray<keyof CockpitSettings> = ["defaultProgram", "projectsRoot", "soundFile", "briefingsDir", "tasksFile", "telegramEnvFile", "telegramChatId", "remindersLists", "handoffPrefix", "lintCommand", "hubsDir", "handoffsDir", "windowsShell", "hiddenProjectDirs", "handoffProjectRoots", "handoffFallbackHub"];
 
 /** Textwerte getrimmt, alles andere unverändert (nach bestandener Prüfung). */
 export function normalizeSetting<K extends keyof CockpitSettings>(key: K, value: CockpitSettings[K]): CockpitSettings[K] {

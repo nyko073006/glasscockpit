@@ -1,6 +1,6 @@
 import type { IBufferRange, ILink, ILinkDecorations, ILinkProvider } from "@xterm/xterm";
 import {
-  type BufferPos, candidatesWithQuotes, type CellRow, extendCandidates, isRelativePath, linkModifierDown, type LogicalLine, logicalLine, MAX_PATH_PROBES,
+  type BufferPos, candidatesWithQuotes, type CellRow, extendCandidates, isRelativePath, linkModifierDown, linkRanges, type LogicalLine, logicalLine, MAX_PATH_PROBES,
   opensOnClick, pathCandidates, ProbeBudget, resolveCandidatePath, resolveViaBases, urlRanges, vaultRelative, wordLine,
 } from "../core/file-links";
 import { touchesRow } from "../core/link-guard";
@@ -46,6 +46,8 @@ const before = (a: BufferPos, b: BufferPos): boolean => a.y < b.y || (a.y === b.
 const overlaps = (a: IBufferRange, b: IBufferRange): boolean => !(before(a.end, b.start) || before(b.end, a.start));
 /** Liegt inner ganz in outer und beginnt strikt nach dessen Anfang (Ende jeweils einschließlich)? */
 const strictlyInside = (inner: IBufferRange, outer: IBufferRange): boolean => before(outer.start, inner.start) && !before(outer.end, inner.end);
+/** Gefundener Pfad vor dem Bau der xterm-Links: range für Vorrang und Überlappung, rows für die Unterstreichung (linkRanges). */
+interface FoundPath { range: IBufferRange; rows: IBufferRange[]; text: string; target: LinkTarget }
 
 export class FileLinkProvider implements ILinkProvider {
   private readonly deps: FileLinkDeps;
@@ -72,14 +74,15 @@ export class FileLinkProvider implements ILinkProvider {
     const lines: LogicalLine[] = [];
     for (const line of variants) if (line && !lines.some((l) => l.text === line.text)) lines.push(line);
     if (lines.length === 0) return callback(undefined);
-    const links: ILink[] = [];
+    const links: FoundPath[] = [];
     // Claudes Ordner ändern sich mit dem Transkript: je Abfrage frisch, aber nur einmal und nur, wenn ein Pfad sie braucht.
     let bases: string[] | null = null;
     const getBases = (): string[] => (bases ??= this.deps.bases());
     // Die Prüfungen der Verlängerung teilen sich ein Budget je Abfrage (jede kostet ein statSync).
     const mode: SpaceMode | null = spaces ? { y, budget: new ProbeBudget(MAX_PATH_PROBES) } : null;
     for (const line of lines) this.collect(line, links, getBases, mode);
-    callback(links.length > 0 ? links : undefined);
+    const built = links.flatMap((l) => l.rows.map((r) => this.makeLink(r, l.text, l.target)));
+    callback(built.length > 0 ? built : undefined);
   }
 
   /** Datei zum Pfad: erst der Startordner, nur wenn dort keine Datei liegt und der Pfad relativ ist, Claudes Ordner (der neueste mit Treffer). */
@@ -97,7 +100,7 @@ export class FileLinkProvider implements ILinkProvider {
    * entfällt vor jedem statSync und zählt nicht gegen MAX_CANDIDATES, und danach verlängert extend einzelne Wörter über
    * Leerzeichen. Ohne mode ist es genau das Verhalten von vor Abend 38.
    */
-  private collect(line: LogicalLine, links: ILink[], getBases: () => string[], mode: SpaceMode | null): void {
+  private collect(line: LogicalLine, links: FoundPath[], getBases: () => string[], mode: SpaceMode | null): void {
     const { platform } = this.deps;
     const candidates = mode ? candidatesWithQuotes(line.text, platform) : pathCandidates(line.text, platform).slice(0, MAX_CANDIDATES);
     let probed = 0;
@@ -108,7 +111,7 @@ export class FileLinkProvider implements ILinkProvider {
       if (mode && (!touchesRow({ start, end }, mode.y) || ++probed > MAX_CANDIDATES)) continue;
       const path = this.locate(c.path, getBases);
       if (!path) continue;
-      links.push(this.makeLink({ start, end }, c.text, { path, line: c.line, col: c.col }));
+      links.push({ range: { start, end }, rows: linkRanges(line, c.start, c.end), text: c.text, target: { path, line: c.line, col: c.col } });
     }
     if (mode) this.extend(line, links, mode);
   }
@@ -118,7 +121,7 @@ export class FileLinkProvider implements ILinkProvider {
    * Ordner mehr kostete für jedes Wort der Zeile Prüfungen. Bekannte Grenze, siehe CLAUDE.md. Vorrang: Ein Start, der selbst Link
    * ist, verlängert nicht (covered); Einzelwort-Links, die ganz im verlängerten Pfad liegen und nach dessen Anfang beginnen, weichen.
    */
-  private extend(line: LogicalLine, links: ILink[], mode: SpaceMode): void {
+  private extend(line: LogicalLine, links: FoundPath[], mode: SpaceMode): void {
     const reach = line.positions.findIndex((p) => p.y > mode.y);
     const found = extendCandidates(line.text, {
       home: this.deps.home,
@@ -145,7 +148,7 @@ export class FileLinkProvider implements ILinkProvider {
       const hit = links.filter((l) => overlaps(l.range, range));
       if (!hit.every((l) => strictlyInside(l.range, range))) continue;
       for (const l of hit) links.splice(links.indexOf(l), 1);
-      links.push(this.makeLink(range, c.text, { path: c.abs, line: c.line, col: c.col }));
+      links.push({ range, rows: linkRanges(line, c.start, c.end), text: c.text, target: { path: c.abs, line: c.line, col: c.col } });
     }
   }
 
@@ -223,7 +226,7 @@ export class UrlLinkProvider implements ILinkProvider {
       const start = line.positions[r.start];
       const end = line.positions[r.end - 1];
       if (!start || !end) continue;
-      links.push(this.makeLink({ start, end }, r.url));
+      for (const range of linkRanges(line, r.start, r.end)) links.push(this.makeLink(range, r.url));
     }
     callback(links.length > 0 ? links : undefined);
   }

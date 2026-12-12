@@ -4,7 +4,7 @@ import { ItemView, type Menu, Notice, type ViewStateResult, type WorkspaceLeaf }
 import { ATTENTION_OSC, type AttentionSignal, bannerText, claudeIdChange, doneIsQuiet, markedTitle, parseSignal, react, repeatsQuestion } from "../core/attention";
 import type { ActivitySignal } from "../core/session-activity";
 import { CLEAR_INSERT } from "../core/clear-link";
-import { CSS_PREFIX, DIAG_SNAPSHOT_MS, TRANSCRIPT_POLL_MS, VIEW_TYPE_TERMINAL } from "../core/constants";
+import { CSS_PREFIX, DIAG_SNAPSHOT_MS, TRANSCRIPT_POLL_MS, TRANSCRIPT_SETTLE_MS, TRANSCRIPT_SETTLE_STEP_MS, VIEW_TYPE_TERMINAL } from "../core/constants";
 import type { PaneProbe, ViewDiagnosis } from "../core/diagnose";
 import { classifyLoadError } from "../core/load-error";
 import type { SessionHandle, SessionManager } from "../core/session-manager";
@@ -15,7 +15,7 @@ import { effectiveSoundFile, type CockpitSettings } from "../core/settings";
 import { grayLine, redTerminalText, sessionEndedLine, startSize } from "../core/shell";
 import { buildTestOutput } from "../core/test-output";
 import type { CodeBlock } from "../core/transcript-code";
-import type { HandoffKeeper } from "../core/transcript-poll";
+import { type HandoffKeeper, awaitTranscriptWrite } from "../core/transcript-poll";
 import type { ViewTracker } from "../core/view-tracker";
 import { playSound, showBanner } from "./attention-alert";
 import { CodeBlockBar, copyCodeBlock } from "./code-block-bar";
@@ -81,6 +81,12 @@ export interface TerminalDeps {
   openPath: (target: LinkTarget, refocus: () => void) => void;
   /** Übergabe-Check einer Sitzung (Nachtrag 43j), null bei Shell oder unbekannter Sitzung. */
   handoffCheck: (sessionId: string) => Promise<HandoffCheck | null>;
+  /** Automatische Übergabe (Abend 54): Fertig, Tasteneingabe und eingefügter Text je Sitzung. Fehlt in Test-Attrappen. */
+  autoHandoff?: {
+    done: (sessionId: string) => void;
+    userInput: (sessionId: string, data: string) => void;
+    pluginInsert: (sessionId: string) => void;
+  };
 }
 
 /** Was zur Laufzeit am Leaf hängt, aber nicht in obsidian.d.ts steht. */
@@ -115,7 +121,10 @@ export class TerminalView extends ItemView {
   private readerId: string | null = null;
   private pollTimer: number | null = null;
   private pollWin: Window | null = null;
-  private polling = false;
+  /** Laufender Transkript-Poll; refreshTranscript wartet ihn ab, ein zweiter Poll startet währenddessen nicht. */
+  private pollRun: Promise<void> | null = null;
+  /** Warten zwischen zwei Blicken auf die mtime in refreshTranscript (im Test ersetzbar). */
+  private settleSleep = (ms: number): Promise<void> => new Promise((resolve) => window.setTimeout(resolve, ms));
   private unbindMigrate: (() => void) | null = null;
   private unbindRecords: (() => void) | null = null;
   private unbindSettings: (() => void) | null = null;
@@ -283,6 +292,7 @@ export class TerminalView extends ItemView {
         insert: () => {
           const insert = (): void => {
             this.handle?.write(CLEAR_INSERT);
+            if (this.sessionId !== null) this.deps.autoHandoff?.pluginInsert(this.sessionId);
             this.pane?.focus();
           };
           void guardedClearInsert({
@@ -422,26 +432,76 @@ export class TerminalView extends ItemView {
     this.pollWin = null;
   }
 
+  /**
+   * Transkript frisch lesen, für die automatische Übergabe nach einem Fertig (doneAtMs). Claude Code schreibt die Antwort
+   * erst ~100 ms nach dem Fertig-Signal: Erst warten, bis die mtime des Transkripts nicht vor dem Fertig liegt (alle
+   * TRANSCRIPT_SETTLE_STEP_MS, höchstens TRANSCRIPT_SETTLE_MS), dann einen laufenden Poll abwarten und einmal mit
+   * read(true) lesen (ohne Drosselung der Ordnersuche; der Stand kann schon von der Stille-Prüfung gelesen sein, deshalb
+   * applyResult auch ohne changed). Ohne Leser sofort fertig. Wirft nicht; Lesefehler werden protokolliert.
+   */
+  async refreshTranscript(doneAtMs: number): Promise<void> {
+    const startedAt = Date.now();
+    for (;;) {
+      const reader = this.reader;
+      if (!reader) return;
+      let mtime: number | null;
+      try {
+        mtime = await reader.modifiedAt();
+      } catch {
+        mtime = null;
+      }
+      if (!awaitTranscriptWrite(mtime, doneAtMs, startedAt, Date.now(), TRANSCRIPT_SETTLE_MS)) break;
+      await this.settleSleep(TRANSCRIPT_SETTLE_STEP_MS);
+    }
+    while (this.pollRun) await this.pollRun;
+    const reader = this.reader;
+    if (!reader) return;
+    const run = (async (): Promise<void> => {
+      try {
+        try {
+          const result = await reader.read(true, this.deps.settings().handoffPrefix);
+          if (this.reader === reader) this.applyResult(result);
+        } finally {
+          if (this.reader === reader) this.updateOpenTasks();
+        }
+      } catch (fehler) {
+        console.error("Glasscockpit: Transkript nicht lesbar", fehler);
+      }
+    })();
+    await this.track(run);
+  }
+
+  /** Laufendes Lesen als pollRun festhalten, bis es fertig ist; so startet kein zweiter Poll und refreshTranscript kann warten. */
+  private async track(run: Promise<void>): Promise<void> {
+    this.pollRun = run;
+    try {
+      await run;
+    } finally {
+      if (this.pollRun === run) this.pollRun = null;
+    }
+  }
+
   private async pollTranscript(): Promise<void> {
     const reader = this.reader;
-    if (!reader || this.polling) return;
-    this.polling = true;
-    try {
+    if (!reader || this.pollRun) return;
+    // Das Versprechen wird gesetzt, bevor gelesen wird, damit refreshTranscript es abwarten kann. Es wirft nie.
+    const run = (async (): Promise<void> => {
       try {
-        // Das Präfix pro Aufruf frisch aus den Einstellungen; der Handoff-Block entsteht auf dem ohnehin gelesenen Text.
-        const result = await reader.read(false, this.deps.settings().handoffPrefix);
-        // Sitzung kann während des Lesens gewechselt haben.
-        if (this.reader === reader && result.changed) this.applyResult(result);
-      } finally {
-        // Nach jedem Poll, auch ohne neuen Stand und auch nach einem Lesefehler (der Leser behält seinen letzten Stand): Ein Start
-        // ohne Ende fällt nach dem Höchstalter von selbst aus der Zahl, sonst bliebe „⏳ N“ bei einem dauerhaften Fehler stehen.
-        if (this.reader === reader) this.updateOpenTasks();
+        try {
+          // Das Präfix pro Aufruf frisch aus den Einstellungen; der Handoff-Block entsteht auf dem ohnehin gelesenen Text.
+          const result = await reader.read(false, this.deps.settings().handoffPrefix);
+          // Sitzung kann während des Lesens gewechselt haben.
+          if (this.reader === reader && result.changed) this.applyResult(result);
+        } finally {
+          // Nach jedem Poll, auch ohne neuen Stand und auch nach einem Lesefehler (der Leser behält seinen letzten Stand): Ein Start
+          // ohne Ende fällt nach dem Höchstalter von selbst aus der Zahl, sonst bliebe „⏳ N“ bei einem dauerhaften Fehler stehen.
+          if (this.reader === reader) this.updateOpenTasks();
+        }
+      } catch (fehler) {
+        console.error("Glasscockpit: Transkript nicht lesbar", fehler);
       }
-    } catch (fehler) {
-      console.error("Glasscockpit: Transkript nicht lesbar", fehler);
-    } finally {
-      this.polling = false;
-    }
+    })();
+    await this.track(run);
   }
 
   /** Neuer Stand aus dem Transkript: Handoff-Block der Cockpit-Sitzung übernehmen (null lässt den alten stehen), Leiste zeichnen. */
@@ -530,6 +590,7 @@ export class TerminalView extends ItemView {
       }
       const plan = await this.deps.plan(id);
       let transferredSignals = false;
+      let created = false;
       try {
         if (!this.pane || this.sessionId !== id) return;
         if (!plan.ok) {
@@ -539,8 +600,13 @@ export class TerminalView extends ItemView {
         // fit vor spawn: Shell oder claude startet gleich in der richtigen Größe.
         this.pane.fit();
         const { cols, rows } = startSize(this.pane.fittedSize());
+        if (plan.beforeSpawn && (!await plan.beforeSpawn() || !this.pane || this.sessionId !== id)) return;
         const spawned = manager.spawn({ id, ...plan.spawn, cols, rows, meta: plan.meta });
         if (!spawned.ok) {
+          if (plan.handoffPrivate) {
+            this.showError((this.deps.texts?.() ?? texts("de"))["main.startFailed"]);
+            return;
+          }
           // node-pty nennt bei posix_spawnp keinen errno; Shell, Ordner und Zeit helfen beim Nachsehen (03.12.2026).
           console.error("Glasscockpit: Start gescheitert", {
             zeit: new Date().toISOString(),
@@ -552,6 +618,7 @@ export class TerminalView extends ItemView {
           this.showError(classifyLoadError(spawned.error, hostPlatform(), this.deps.texts?.() ?? texts("de")).message);
           return;
         }
+        created = spawned.created;
         if (spawned.created && plan.meta.kind === "codex" && this.deps.codexStarted) {
           this.deps.codexStarted(id, plan);
           transferredSignals = true;
@@ -561,8 +628,12 @@ export class TerminalView extends ItemView {
       } finally {
         // Der reservierte Limit-Platz ist ab jetzt durch die laufende PTY gedeckt (oder der Start ist gescheitert).
         if (plan.ok) {
-          if (!transferredSignals) plan.codexSignals?.close();
-          plan.release();
+          try {
+            if (plan.afterSpawn) await plan.afterSpawn(created);
+          } finally {
+            if (!transferredSignals) plan.codexSignals?.close();
+            plan.release();
+          }
         }
       }
     }
@@ -590,7 +661,10 @@ export class TerminalView extends ItemView {
         pane.write(chunk);
       }),
       handle.onExit((exitCode) => pane.write(sessionEndedLine(exitCode, this.t))),
-      pane.onInput((input) => handle.write(input)),
+      pane.onInput((input) => {
+        handle.write(input);
+        this.deps.autoHandoff?.userInput(id, input);
+      }),
     );
     replay = false;
 
@@ -598,7 +672,8 @@ export class TerminalView extends ItemView {
     pane.fit();
     const size = pane.fittedSize();
     if (size) handle.resize(size.cols, size.rows);
-    pane.focus();
+    // Abend 54: Ein Tab, der im Hintergrund startet (automatische Übergabe), nimmt dem Nutzer nicht den Fokus.
+    if (this.app.workspace.activeLeaf === this.leaf) pane.focus();
 
     const kind = manager.meta(id)?.kind;
     // OSC 777 ist Claudes Signaltransport. Codex-Signale kommen über die Signaldatei.
@@ -740,6 +815,8 @@ export class TerminalView extends ItemView {
 
   /** Meldung an den Nutzer: Telegram, Markierung am Tab und, wenn der Tab verdeckt ist, Ton und Banner. */
   private notifyAttention(signal: AttentionSignal): void {
+    // Automatische Übergabe (Abend 54): nur echtes Antwortende, also erst nach der Stille-Prüfung; entdoppelt im Host.
+    if (signal === "done" && this.sessionId !== null) this.deps.autoHandoff?.done(this.sessionId);
     if (this.sessionId !== null && repeatsQuestion(this.deps.activity.lastSignal(this.sessionId), signal)) return;
     const s = this.deps.settings();
     const r = react({

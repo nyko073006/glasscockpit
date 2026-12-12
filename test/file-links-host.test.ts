@@ -112,7 +112,9 @@ describe("FileLinkProvider", () => {
   });
   it("von Claude selbst umgebrochener Pfad (volle Zeile, Einrückung) ist ganz klickbar", () => {
     const { links } = setup([rowW("  /abs/lan", 10), rowW("  g.md ok", 10)], ["/abs/lang.md"]);
-    for (const y of [1, 2]) expect(links(y)?.map((x) => [x.text, x.range])).toEqual([["/abs/lang.md", { start: { x: 3, y: 1 }, end: { x: 6, y: 2 } }]]);
+    // Je Zeile ein Abschnitt: Ein Bereich über beide Zeilen ließe xterm die Einrückung der zweiten Zeile mit unterstreichen.
+    const rows = [["/abs/lang.md", { start: { x: 3, y: 1 }, end: { x: 10, y: 1 } }], ["/abs/lang.md", { start: { x: 3, y: 2 }, end: { x: 6, y: 2 } }]];
+    for (const y of [1, 2]) expect(links(y)?.map((x) => [x.text, x.range])).toEqual(rows);
   });
   it("Pfad endet zufällig am Rand: gibt es den zusammengefügten nicht, gilt die Zeile allein", () => {
     const { links } = setup([rowW("x /abs/a.md", 11), rowW("  und mehr", 11)], ["/abs/a.md"]);
@@ -209,7 +211,10 @@ describe("FileLinkProvider: relative Pfade über Claudes Ordner (Abend 27b)", ()
   it("Überlappendes wird vor jedem statSync verworfen, auch bei der Suche über Basisordner", () => {
     // Claude bricht `src/main.ts` selbst um: Zusammengefügt ist es ein Link, die Zeile allein ergäbe das überlappende `src/main`.
     const { links, isFile } = setup([rowW("x src/main", 10), rowW("  .ts hier", 10)], ["/work/app/src/main.ts"], { bases: ["/work/app"] });
-    expect(links(1)?.map((x) => x.text)).toEqual(["src/main.ts"]);
+    // Ein Link in zwei Abschnitten (je Zeile einer, ohne Claudes Einrückung), kein zusätzliches `src/main`.
+    expect(links(1)?.map((x) => [x.text, x.range])).toEqual([
+      ["src/main.ts", { start: { x: 3, y: 1 }, end: { x: 10, y: 1 } }], ["src/main.ts", { start: { x: 3, y: 2 }, end: { x: 5, y: 2 } }],
+    ]);
     expect(isFile.mock.calls.map((c) => c[0]).filter((p) => p.endsWith("/src/main"))).toEqual([]);
   });
 });
@@ -248,27 +253,33 @@ describe("FileLinkProvider: Pfade mit Leerzeichen (Abend 38)", () => {
     l?.[0].activate(click(true), l[0].text);
     expect(viaBases.open).toHaveBeenCalledWith({ path: "/work/app/src/my dir/a.ts", line: 7, col: null });
   });
-  it("Abnahme 3: Pfad, den Claude über zwei Zeilen an einem Leerzeichen umbricht, ist von beiden Zeilen aus ein Link über beide", () => {
+  it("Abnahme 3: Pfad, den Claude über zwei Zeilen an einem Leerzeichen umbricht, ist von beiden Zeilen aus ein Link, je Zeile ein Abschnitt", () => {
     const rows = [rowW("● Datei: 02 Projekte/Beispiel-Projekt-App/assets/2026-10-16", 64), rowW("  Kostenvoranschlag Etappe 1a.pdf liegt dort", 64)];
     const { links } = sp(rows, [REPORTED]);
     for (const y of [1, 2]) {
       expect(shape(links(y)), `y=${y}`).toEqual([
-        ["02 Projekte/Beispiel-Projekt-App/assets/2026-10-16 Kostenvoranschlag Etappe 1a.pdf", { start: { x: 10, y: 1 }, end: { x: 33, y: 2 } }],
+        ["02 Projekte/Beispiel-Projekt-App/assets/2026-10-16 Kostenvoranschlag Etappe 1a.pdf", { start: { x: 10, y: 1 }, end: { x: 59, y: 1 } }],
+        ["02 Projekte/Beispiel-Projekt-App/assets/2026-10-16 Kostenvoranschlag Etappe 1a.pdf", { start: { x: 3, y: 2 }, end: { x: 33, y: 2 } }],
       ]);
     }
   });
   it("Abnahme 3b: im schmalen Terminal über drei Zeilen, von jeder der drei Zeilen aus", () => {
     const rows = [rowW("Datei 02 Projekte/Mein Ordner", 40), rowW("  Neu/Kosten Etappe", 40), rowW("  1a.pdf und dann", 40)];
     const { links } = sp(rows, ["/V/02 Projekte/Mein Ordner Neu/Kosten Etappe 1a.pdf"]);
-    for (const y of [1, 2, 3]) expect(links(y)?.map((l) => l.range), `y=${y}`).toEqual([{ start: { x: 7, y: 1 }, end: { x: 8, y: 3 } }]);
+    for (const y of [1, 2, 3]) expect(links(y)?.map((l) => l.range), `y=${y}`).toEqual([
+      { start: { x: 7, y: 1 }, end: { x: 29, y: 1 } }, { start: { x: 3, y: 2 }, end: { x: 19, y: 2 } }, { start: { x: 3, y: 3 }, end: { x: 8, y: 3 } },
+    ]);
   });
   it("volle Zeile genau am Leerzeichen: die Fassung mit Leerzeichen findet den Pfad, ein langes Wort ohne Leerzeichen bleibt Link wie zuvor", () => {
     const rows = [rowW("Datei 02 Projekte/Beispiel-Projekt", 34), rowW("  App/x y.md ok", 40)];
     const { links } = sp(rows, ["/V/02 Projekte/Beispiel-Projekt App/x y.md"]);
-    expect(shape(links(1))).toEqual([["02 Projekte/Beispiel-Projekt App/x y.md", { start: { x: 7, y: 1 }, end: { x: 12, y: 2 } }]]);
+    expect(shape(links(1))).toEqual([
+      ["02 Projekte/Beispiel-Projekt App/x y.md", { start: { x: 7, y: 1 }, end: { x: 34, y: 1 } }],
+      ["02 Projekte/Beispiel-Projekt App/x y.md", { start: { x: 3, y: 2 }, end: { x: 12, y: 2 } }],
+    ]);
     const broken = [rowW("  /abs/lan", 10), rowW("  g.md ok", 10)];
     const again = sp(broken, ["/abs/lang.md"]);
-    for (const y of [1, 2]) expect(again.links(y)?.map((l) => l.text)).toEqual(["/abs/lang.md"]);
+    for (const y of [1, 2]) expect(again.links(y)?.map((l) => l.text)).toEqual(["/abs/lang.md", "/abs/lang.md"]);
   });
   it("Abnahme 4 / Review (b): `… 1a.pdf und dann.` und `… 1a.pdf.` enden bei .pdf", () => {
     for (const tail of [" und dann.", ".", ",", " und dann"]) {
@@ -604,6 +615,23 @@ describe("UrlLinkProvider (Nachtrag 43h)", () => {
   });
   it("Einstellung aus: keine Links", () => {
     expect(make("https://a.de", { enabled: false }).links).toBeUndefined();
+  });
+  it("von Claude umgebrochene URL mit Einrückung: je Zeile ein Abschnitt ohne die Einrückung, jeder öffnet die ganze URL", () => {
+    const open = vi.fn<(url: string) => void>();
+    const rows = [rowW("  https://a.de/", 15), rowW("  x?y=1 ok", 15)];
+    const p = new UrlLinkProvider({ row: (y) => rows[y - 1] ?? null, enabled: () => true, platform: "darwin", open });
+    let links: ILink[] | undefined;
+    p.provideLinks(2, (l) => { links = l; });
+    expect(links?.map((l) => l.range)).toEqual([{ start: { x: 3, y: 1 }, end: { x: 15, y: 1 } }, { start: { x: 3, y: 2 }, end: { x: 7, y: 2 } }]);
+    links?.[1].activate(click({ metaKey: true }), links[1].text);
+    expect(open).toHaveBeenCalledWith("https://a.de/x?y=1");
+  });
+  it("Gegentest: von xterm umgebrochene URL ohne Einrückung bleibt ein Bereich", () => {
+    const rows = [rowOf("https://a.de/"), rowOf("xy ok", true)];
+    const p = new UrlLinkProvider({ row: (y) => rows[y - 1] ?? null, enabled: () => true, platform: "darwin", open: vi.fn() });
+    let links: ILink[] | undefined;
+    p.provideLinks(1, (l) => { links = l; });
+    expect(links?.map((l) => l.range)).toEqual([{ start: { x: 1, y: 1 }, end: { x: 2, y: 2 } }]);
   });
   it("unterstrichen nur mit gedrückter Taste", () => {
     const { p, links } = make("https://a.de");

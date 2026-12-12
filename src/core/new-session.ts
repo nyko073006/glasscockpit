@@ -7,6 +7,7 @@ import { fillHandoffPrompt, type OpenHandoff } from "./handoffs";
 import { isUnset } from "./unset";
 
 export interface SessionChoice {
+  catalog?: import("./handoff-catalog").CatalogItem;
   label: string;
   cwd: string;
   baseName: string;

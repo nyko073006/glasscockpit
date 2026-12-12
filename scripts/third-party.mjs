@@ -2,7 +2,7 @@
 // Aufnahme: alles, was in main.js, styles.css oder native/ landet (Prüfung gegen das esbuild-Bundle: test/third-party.test.ts).
 //   - @xterm/xterm (inklusive xterm.css), @xterm/addon-fit, ws, @codemirror/legacy-modes (Sprachmodi des Datei-Viewers): von esbuild eingebettet
 //   - node-pty: nicht eingebettet, der Deploy legt es nach native/
-// yaml und alle anderen devDependencies landen nirgends im Plugin und stehen deshalb nicht drin.
+// yaml wird für strukturerhaltende Frontmatter-Änderungen in main.js eingebettet.
 // Aufruf: node scripts/third-party.mjs (schreibt die Datei) oder --stdout (nur ausgeben).
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -10,11 +10,11 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-export const PAKETE = ["@codemirror/legacy-modes", "@xterm/addon-fit", "@xterm/xterm", "node-pty", "ws"];
+export const PAKETE = ["@codemirror/legacy-modes", "@xterm/addon-fit", "@xterm/xterm", "node-pty", "ws", "yaml"];
 
 const KOPF = `# Third-Party Notices
 
-Glasscockpit ships the following third-party components. Their license texts are reproduced here in full, as the MIT License requires. This file is generated from \`node_modules\` with \`npm run third-party\`.
+Glasscockpit ships the following third-party components. Their license texts are reproduced here in full, as their licenses require. This file is generated from \`node_modules\` with \`npm run third-party\`.
 `;
 
 // Die Windows-Teile von node-pty stehen nicht als eigenes Paket in node_modules: conpty.dll und OpenConsole.exe liegen in

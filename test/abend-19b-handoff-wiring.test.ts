@@ -33,8 +33,9 @@ describe("Abend 19b Handoff-Knopf: Verdrahtung (Host nur per Textprüfung, echte
   });
 
   it("jeder neue Stand geht durch applyResult: Poll und Command „Letzten Codeblock kopieren“", () => {
-    // Abend 28: dazu die Prüfung beim Antwortende (doneAfterCheck), die frisch liest.
-    expect(view.match(/this\.applyResult\(result\)/g)).toHaveLength(3);
+    // Abend 28: dazu die Prüfung beim Antwortende (doneAfterCheck), die frisch liest; Abend 54b: refreshTranscript (automatische Übergabe).
+    expect(view.match(/this\.applyResult\(result\)/g)).toHaveLength(4);
+    expect(methode(view, "async refreshTranscript(")).toMatch(/if \(this\.reader === reader\) this\.applyResult\(result\)/);
     expect(methode(view, "private async pollTranscript()")).toMatch(/result\.changed\) this\.applyResult\(result\)/);
     expect(methode(view, "async copyLastCodeBlock()")).toMatch(/this\.applyResult\(result\)/);
     expect(methode(view, "private async doneAfterCheck()")).toMatch(/this\.applyResult\(result\)/);
@@ -62,8 +63,9 @@ describe("Abend 19b Handoff-Knopf: Verdrahtung (Host nur per Textprüfung, echte
   });
 
   it("Rechnen nur im vorhandenen Poll: das Präfix kommt pro Aufruf frisch, der Leser rechnet auf dem gelesenen Text und öffnet die Datei nicht noch einmal", () => {
-    // Drei Leser mit frischem Präfix: Poll, Command „Letzten Codeblock kopieren“ und (Abend 28) die Prüfung beim Antwortende.
-    expect(view.match(/read\((true|false), this\.deps\.settings\(\)\.handoffPrefix\)/g)).toHaveLength(3);
+    // Vier Leser mit frischem Präfix: Poll, Command „Letzten Codeblock kopieren“, (Abend 28) die Prüfung beim Antwortende und
+    // (Abend 54b) refreshTranscript für die automatische Übergabe.
+    expect(view.match(/read\((true|false), this\.deps\.settings\(\)\.handoffPrefix\)/g)).toHaveLength(4);
     expect(reader).toMatch(/const answer = lastAnswerText\(text\);[\s\S]*lastHandoffBlock\(text, handoffPrefix\)/);
     expect(reader.match(/this\.readTail\(/g)).toHaveLength(1);
     // Der Dateiaufruf open(path, "r"); ein Methodenaufruf wie this.tasks.open(…) (Abend 28) öffnet keine Datei.

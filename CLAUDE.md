@@ -82,6 +82,7 @@ Vor Arbeit an einem Modul den zugehörigen Abschnitt in `docs/module.md` lesen. 
 - Windows-Fundament: `core/kill-escalation.ts, core/platform-path.ts, core/shell.ts`. Details: docs/module.md#windows-fundament
 - Windows-Prozess und Eingabe: `host/settings-files.ts, core/cmd-shim.ts, host/win-kill.ts`. Details: docs/module.md#windows-prozess-und-eingabe
 - Windows-Abschluss: `core/settings.ts, core/constants.ts, core/platform-path.ts`. Details: docs/module.md#windows-abschluss
+- Automatische Übergabe (Abend 54): `core/auto-handoff.ts, core/terminal-replies.ts, host/auto-handoff.ts`. Details: docs/module.md#automatische-übergabe-abend-54
 
 ## Regeln
 

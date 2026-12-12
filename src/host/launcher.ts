@@ -20,6 +20,7 @@ import { splitCommandLine } from "../core/programs";
 import type { SettingsFiles } from "./settings-files";
 import { codexHookArgs, CODEX_SIGNAL_PATH, CODEX_SIGNAL_CWD } from "../core/codex-signal";
 import { CodexSignalFile } from "./codex-signal-file";
+import { HANDOFF_HOOK, HANDOFF_HOOK_ENV } from "./handoff-transfer";
 import { transcriptExists } from "./transcript-reader";
 
 /**
@@ -27,7 +28,7 @@ import { transcriptExists } from "./transcript-reader";
  * bekommen muss (der Aufrufer speichert sie). release: gibt den Limit-Platz frei, sobald gespawnt ist oder der Start scheitert.
  */
 export type SpawnPlan =
-  | { ok: true; spawn: ShellSpawn; meta: SessionMeta; notice: string | null; adoptClaudeId: string | null; codexSignals?: CodexSignalFile; clearCodexId?: boolean; release: () => void }
+  | { ok: true; beforeSpawn?: () => Promise<boolean>; afterSpawn?: (created: boolean) => Promise<void>; handoffPrivate?: boolean; spawn: ShellSpawn; meta: SessionMeta; notice: string | null; adoptClaudeId: string | null; codexSignals?: CodexSignalFile; clearCodexId?: boolean; release: () => void }
   | { ok: false; message: string };
 
 /** Wie die Sitzung gestartet wird (Abend 11): Startart, erzwungen frisch, Einstellung „Unterhaltung fortsetzen“. */
@@ -46,6 +47,9 @@ export interface StartContext {
   windowsShell?: string;
   /** Startnachricht nur für diesen Start (Abend 19h). */
   prompt?: string;
+  /** Exakter, einmalig autorisierter Auftrag für den reservierten Zieltab. */
+  handoffPrompt?: string;
+  handoffChannel?: { rpcPath: string; hookPath: string; instructions: string };
   /** Abend 33: Ausschluss für diese Sitzung (Regeln für --settings, graue Zeile); zum Startzeitpunkt berechnet, Shell-Tabs ignorieren ihn. */
   exclusion?: { settings: Record<string, unknown>; notice: string | null };
   /** Weich scrollen (Einstellung smoothScroll, Nachtrag 43f): Startzusätze für Claude; fehlt es, gilt aus. Shell-Tabs ignorieren es. */
@@ -126,6 +130,9 @@ export class Launcher {
   }
 
   async plan(record: SessionRecord, start: StartContext): Promise<SpawnPlan> {
+    if (start.handoffPrompt !== undefined && this.options.platform === "win32") {
+      return { ok: false, message: this.currentTexts()["handoff.transfer.windows"] };
+    }
     switch (record.kind) {
       case "shell": return this.planShell(record, start);
       case "codex":
@@ -193,10 +200,21 @@ export class Launcher {
     const codexSignals = record.kind === "codex" && platform === "darwin" && this.options.codexSignalDir
       ? CodexSignalFile.create(this.options.codexSignalDir, record.cwd)
       : null;
+    const channel = start.handoffChannel;
+    delete terminalEnv[HANDOFF_HOOK_ENV];
+    delete terminalEnv.GLASSCOCKPIT_HANDOFF_ROUTINE;
+    if (codexSignals || channel) args.push(...codexHookArgs(channel ? HANDOFF_HOOK : undefined, start.handoffPrompt !== undefined));
+    if (channel) {
+      args.push("-c", 'mcp_servers.glasscockpit_handoff.command="/usr/bin/nc"', "-c",
+        "mcp_servers.glasscockpit_handoff.args=" + JSON.stringify(["-U", channel.rpcPath]));
+      terminalEnv[HANDOFF_HOOK_ENV] = channel.hookPath;
+      terminalEnv.GLASSCOCKPIT_HANDOFF_ROUTINE = channel.instructions;
+    }
+    if (record.kind === "codex" && start.startKind === "new" && start.handoffPrompt !== undefined) args.push("--", start.handoffPrompt);
     return {
       ok: true,
       spawn: codexSignals
-        ? { file, args: [...args, ...codexHookArgs()], cwd: record.cwd, env: { ...terminalEnv, ...codexSignals.env } }
+        ? { file, args, cwd: record.cwd, env: { ...terminalEnv, ...codexSignals.env } }
         : { file, args: spawnArgs, cwd: record.cwd, env: terminalEnv },
       ...(codexSignals ? { codexSignals } : {}),
       ...(record.kind === "codex" && !resumeCodex && isUuid(record.codexSessionId) ? { clearCodexId: true } : {}),
@@ -225,6 +243,7 @@ export class Launcher {
     // Einmal berechnen, dann in --settings (beide Zweige) und in die Umgebung mischen.
     const smooth = smoothScrollStart(start.smoothScroll === true);
     // Unter Windows steht die Einstellung in einer Datei je Sitzung (--settings <datei>), auf dem Mac als JSON-Argument.
+    const channel = start.handoffChannel;
     let settings: string;
     if (platform === "win32") {
       let path: string | null;
@@ -236,7 +255,9 @@ export class Launcher {
       if (path === null) return { ok: false, message: this.currentTexts()["main.launcher.noVault"] };
       settings = path;
     } else {
-      settings = hookSettings({ ...start.exclusion?.settings, ...smooth.settings });
+      const events = start.handoffPrompt === undefined ? ["SessionStart"] : ["SessionStart", "UserPromptSubmit"];
+      settings = hookSettings({ ...start.exclusion?.settings, ...smooth.settings },
+        channel ? events.map(event => ({ event, command: HANDOFF_HOOK })) : []);
     }
     const args = buildArgs({
       sessionId: decision.claudeId,
@@ -246,8 +267,14 @@ export class Launcher {
       settings,
       effort: start.effort,
       skipPermissions: start.skipPermissions,
-      prompt: start.prompt,
+      prompt: channel ? undefined : start.prompt,
     });
+    if (channel) {
+      args.push("--append-system-prompt", channel.instructions, "--mcp-config",
+        JSON.stringify({ mcpServers: { glasscockpit_handoff: { command: "/usr/bin/nc", args: ["-U", channel.rpcPath] } } }));
+      if (start.prompt && !start.handoffPrompt) args.push("--", start.prompt);
+    }
+    if (start.startKind === "new" && start.handoffPrompt !== undefined) args.push("--", start.handoffPrompt);
     // Ein npm-Shim (claude.cmd) startet nur über cmd.exe, mit fertiger Befehlszeile; claude.exe bekommt das Array.
     const viaCmd = platform === "win32" && /\.cmd$/i.test(binary);
     const file = viaCmd ? system32Path(this.options.systemRoot, "cmd.exe") : binary;
@@ -260,13 +287,17 @@ export class Launcher {
         return { ok: false, message: this.currentTexts()["main.launcher.cmdLength"](length, CMD_LINE_LIMIT) };
       }
     }
+    const terminalEnv = buildEnv(this.options.env(), env.dirs, env.lang, { ...(ide ?? {}), ...smooth.env }, start.fullscreen, platform);
+    delete terminalEnv[HANDOFF_HOOK_ENV];
+    delete terminalEnv.GLASSCOCKPIT_HANDOFF_ROUTINE;
+    if (channel) terminalEnv[HANDOFF_HOOK_ENV] = channel.hookPath;
     return {
       ok: true,
       spawn: {
         file,
         args: spawnArgs,
         cwd: record.cwd,
-        env: buildEnv(this.options.env(), env.dirs, env.lang, { ...(ide ?? {}), ...smooth.env }, start.fullscreen, platform),
+        env: terminalEnv,
       },
       meta: { kind: "claude", title: tabTitle(record.name, decision.claudeId), ...(start.smoothScroll === true ? { smoothScroll: true } : {}) },
       notice: [decision.notice, start.exclusion?.notice].filter((n): n is string => !!n).join("\n") || null,

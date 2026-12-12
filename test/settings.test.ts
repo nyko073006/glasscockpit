@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { texts, type Reason } from "../src/core/i18n";
 import { isGerman } from "../scripts/lib/german-literals";
 import { applyDependencies, DEFAULT_SETTINGS, dependencyReason, expandHome, invalidMessage, normalizeSetting, parseNumberInput, parseSettings, validateSetting } from "../src/core/settings";
-import { COCKPIT_CROPS, DEFAULT_COCKPIT_CROP, DEFAULT_HIDDEN_PROJECT_DIRS, DEFAULT_IDE_BRIDGE, DEFAULT_IDE_DIFF, DEFAULT_TODAY_BRIEFING, DEFAULT_TASKS_ADD_HEADING, DEFAULT_REMINDERS_ENABLED, DEFAULT_REMINDERS_LISTS, DEFAULT_REMINDERS_OVERDUE, DEFAULT_REMINDERS_INTERVAL_MIN, TODAY_DONE_MAX } from "../src/core/constants";
+import { COCKPIT_CROPS, DEFAULT_COCKPIT_CROP, DEFAULT_HIDDEN_PROJECT_DIRS, DEFAULT_IDE_BRIDGE, DEFAULT_IDE_DIFF, DEFAULT_TODAY_BRIEFING, DEFAULT_TASKS_ADD_HEADING, DEFAULT_REMINDERS_ENABLED, DEFAULT_REMINDERS_LISTS, DEFAULT_REMINDERS_OVERDUE, DEFAULT_REMINDERS_INTERVAL_MIN, TODAY_DONE_MAX, DEFAULT_AUTO_HANDOFF_TEXT, AUTO_HANDOFF_MIN_GROWTH } from "../src/core/constants";
 
 const de = texts("de"), en = texts("en");
 const grund = (r: Reason | null, t = de) => r?.(t) ?? null;
@@ -193,6 +193,19 @@ describe("Dashboard-Einstellungen", () => {
     expect(grund(validateSetting("pullIntervalMin", 1441))).toBe("ganze Zahl von 0 bis 1440");
     expect(grund(validateSetting("pullIntervalMin", -1))).toBe("ganze Zahl von 0 bis 1440");
     expect(grund(validateSetting("pullIntervalMin", 2.5))).toBe("ganze Zahl von 0 bis 1440");
+  });
+  it("cloudRetryWaitSec: ganze Zahl von 0 bis 300, gespeicherte Werte werden geklemmt", () => {
+    for (const wert of [0, 300]) {
+      expect(grund(validateSetting("cloudRetryWaitSec", wert))).toBeNull();
+      expect(parseSettings({ cloudRetryWaitSec: wert }).settings.cloudRetryWaitSec).toBe(wert);
+    }
+    for (const [wert, grenze] of [[301, 300], [-1, 0]]) {
+      expect(grund(validateSetting("cloudRetryWaitSec", wert))).toBe("ganze Zahl von 0 bis 300");
+      const geladen = parseSettings({ cloudRetryWaitSec: wert });
+      expect(geladen.invalid).toEqual([]);
+      expect(geladen.settings.cloudRetryWaitSec).toBe(grenze);
+    }
+    expect(grund(validateSetting("cloudRetryWaitSec", 2.5))).toBe("ganze Zahl von 0 bis 300");
   });
   it("continuePrompt: nicht leer", () => {
     expect(grund(validateSetting("continuePrompt", "  "))).toBe("darf nicht leer sein");
@@ -681,6 +694,44 @@ describe("Handoff-Einstellungen (Abend 19h)", () => {
   });
 });
 
+describe("Automatische Übergabe (Abend 54)", () => {
+  it("Vorgaben: aus, 15 Minuten, Text aus den Inhaltstexten", () => {
+    expect(DEFAULT_SETTINGS.autoHandoff).toBe(false);
+    expect(DEFAULT_SETTINGS.autoHandoffCloseMin).toBe(15);
+    expect(DEFAULT_SETTINGS.autoHandoffText).toBe(DEFAULT_AUTO_HANDOFF_TEXT);
+    expect(DEFAULT_AUTO_HANDOFF_TEXT).toBe("Der Kontext ist voll. Setz das in einem neuen Chat fort.");
+    expect(texts("en")["content.autoHandoffText"]).toBe("The context is full. Continue this in a new chat.");
+    expect(AUTO_HANDOFF_MIN_GROWTH).toBe(20_000);
+  });
+  it("autoHandoffCloseMin: 0 bis 1440 und null gültig, sonst ungültig", () => {
+    for (const ok of [0, 1, 15, 1440, null]) expect(grund(validateSetting("autoHandoffCloseMin", ok)), String(ok)).toBeNull();
+    for (const bad of [-1, 1441, 2.5, "15", undefined, NaN]) expect(grund(validateSetting("autoHandoffCloseMin", bad)), String(bad)).not.toBeNull();
+    expect(grund(validateSetting("autoHandoffCloseMin", 1441))).toBe("ganze Zahl von 0 bis 1440 oder leer");
+    expect(grund(validateSetting("autoHandoffCloseMin", 1441), en)).toBe("integer from 0 to 1440 or empty");
+  });
+  it("autoHandoffCloseMin: ungültig fällt beim Laden auf die Vorgabe, null bleibt null", () => {
+    for (const bad of [-1, 1441, 2.5, "15"]) {
+      const r = parseSettings({ autoHandoffCloseMin: bad });
+      expect(r.settings.autoHandoffCloseMin, String(bad)).toBe(15);
+      expect(r.invalid, String(bad)).toEqual(["autoHandoffCloseMin"]);
+    }
+    expect(parseSettings({ autoHandoffCloseMin: null })).toMatchObject({ settings: { autoHandoffCloseMin: null }, invalid: [] });
+    expect(parseSettings({ autoHandoffCloseMin: 0 }).settings.autoHandoffCloseMin).toBe(0);
+  });
+  it("autoHandoffText: leer oder nur Leerzeichen ungültig", () => {
+    expect(grund(validateSetting("autoHandoffText", ""))).not.toBeNull();
+    expect(grund(validateSetting("autoHandoffText", "   \n"))).not.toBeNull();
+    expect(grund(validateSetting("autoHandoffText", 5))).not.toBeNull();
+    expect(grund(validateSetting("autoHandoffText", "Übergib jetzt"))).toBeNull();
+  });
+  it("autoHandoff: Nicht-Boolean fällt auf aus und wird gemeldet", () => {
+    const r = parseSettings({ autoHandoff: "ja" });
+    expect(r.settings.autoHandoff).toBe(false);
+    expect(r.invalid).toEqual(["autoHandoff"]);
+    expect(parseSettings({ autoHandoff: true }).settings.autoHandoff).toBe(true);
+  });
+});
+
 describe("Stille Zwischenstände (Abend 28)", () => {
   it("Vorgaben: Schalter an, Höchstalter 60 Minuten, Anzeige im Tab an", () => {
     expect(DEFAULT_SETTINGS.quietWhileAgents).toBe(true);
@@ -861,5 +912,40 @@ describe("Codex-Rechte", () => {
       skipPermissions: false, codexSkipPermissions: true,
     });
     expect(parseSettings({ codexSkipPermissions: "ja" }).invalid).toContain("codexSkipPermissions");
+  });
+});
+
+describe("Wurzelfreigabe für Übergaben (Abend 53)", () => {
+  it("hat die Vorgaben: Schalter an, Wurzeln und Rückfall-Hub leer", () => {
+    expect(DEFAULT_SETTINGS.handoffRootsEnabled).toBe(true);
+    expect(DEFAULT_SETTINGS.handoffProjectRoots).toBe("");
+    expect(DEFAULT_SETTINGS.handoffFallbackHub).toBe("");
+  });
+
+  it("verwirft falsche Typen und behält die Vorgabe", () => {
+    const r = parseSettings({ handoffRootsEnabled: "ja", handoffProjectRoots: 5, handoffFallbackHub: true });
+    expect(r.invalid).toEqual(expect.arrayContaining(["handoffRootsEnabled", "handoffProjectRoots", "handoffFallbackHub"]));
+    expect(r.settings.handoffRootsEnabled).toBe(true);
+    expect(r.settings.handoffProjectRoots).toBe("");
+    expect(r.settings.handoffFallbackHub).toBe("");
+  });
+
+  it("übernimmt gültige Werte und trimmt Text", () => {
+    const r = parseSettings({ handoffRootsEnabled: false, handoffProjectRoots: "  ~/Developer;~/x ", handoffFallbackHub: " 03 Bereiche/A/A Hub.md " });
+    expect(r.invalid).toEqual([]);
+    expect(r.settings.handoffRootsEnabled).toBe(false);
+    expect(r.settings.handoffProjectRoots).toBe("~/Developer;~/x");
+    expect(r.settings.handoffFallbackHub).toBe("03 Bereiche/A/A Hub.md");
+  });
+
+  it("hat Namen und Beschreibung in DE und EN, in EN nicht deutsch", () => {
+    for (const k of ["handoffRootsEnabled", "handoffProjectRoots", "handoffFallbackHub"]) {
+      for (const f of ["name", "desc"]) {
+        const key = `settings.${k}.${f}` as keyof typeof de;
+        expect(de[key], key).toBeTruthy();
+        expect(en[key], key).toBeTruthy();
+        expect(isGerman(String(en[key])), key).toBe(false);
+      }
+    }
   });
 });

@@ -25,6 +25,15 @@ export function mayRescan(lastAt: number | null, now: number, minMs: number): bo
   return lastAt === null || now - lastAt >= minMs;
 }
 
+/**
+ * Nach einem Fertig weiter auf das Transkript warten? Ja, solange es nicht nach dem Fertig geschrieben wurde (mtime unbekannt
+ * oder vor doneAtMs) und seit Beginn des Wartens (startedAtMs) weniger als maxMs vergangen sind.
+ */
+export function awaitTranscriptWrite(mtimeMs: number | null, doneAtMs: number, startedAtMs: number, nowMs: number, maxMs: number): boolean {
+  if (mtimeMs !== null && mtimeMs >= doneAtMs) return false;
+  return nowMs - startedAtMs < maxMs;
+}
+
 /** Tooltip: die ersten maxLines Zeilen des Blocks, lange Zeilen gekürzt, „…“ wenn mehr folgt. */
 export function codeTooltip(code: string, maxLines: number, maxLineLen: number): string {
   const zeilen = code.split("\n");

@@ -49,6 +49,12 @@ describe("THIRD-PARTY-NOTICES", () => {
       const start = text.indexOf(`## ${name} ${version}`);
       expect(start, `${name} fehlt`).toBeGreaterThanOrEqual(0);
       const abschnitt = text.slice(start).split(/\n## /)[0];
+      if (name === "yaml") {
+        expect(abschnitt).toContain("Lizenz: ISC");
+        expect(abschnitt).toContain("Copyright Eemeli Aro");
+        expect(abschnitt).toContain("Permission to use, copy, modify");
+        continue;
+      }
       expect(abschnitt, `${name}: Lizenztyp`).toMatch(/Lizenz: MIT/);
       expect(abschnitt, `${name}: Copyright-Zeile`).toMatch(/^Copyright \([cC]\) .+/m);
       expect(abschnitt, `${name}: Lizenztext`).toContain("Permission is hereby granted");

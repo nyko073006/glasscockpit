@@ -11,6 +11,8 @@ const deCommands = {
   "program.claude": "Claude Code",
   "program.codex": "Codex",
   "dialog.programCwd": (name: string) => `Wo soll ${name} starten?`,
+  "dialog.catalogVault": "Vault-Übergabe",
+  "dialog.catalogWorktree": (name: string) => `Worktree: ${name}`,
   "dialog.programVault": (name: string) => `${name} (Vault)`,
   "dialog.programHome": (name: string) => `${name} (Home)`,
   "dialog.programFolder": (name: string, folder: string) => `${name} in ${folder}`,
@@ -65,6 +67,12 @@ export const de: Texts = {
   "dashboard.pull.running": "pullt …",
   "dashboard.pull.noRepo": "kein Git-Repo",
   "dashboard.pull.timeout": (seconds: number) => `Zeitüberschreitung nach ${seconds} s`,
+  "dashboard.pull.locale": "de-DE",
+  "dashboard.pull.cloud": (count: number, freeGb: string | null, git: string) => {
+    const files = count === 1 ? "1 Datei ist in die Cloud ausgelagert und ließ sich nicht nachladen" : `${count} Dateien sind in die Cloud ausgelagert und ließen sich nicht nachladen`;
+    const space = freeGb === null ? "" : ` (frei: ${freeGb} GB)`;
+    return `${files}${space}. Git: ${git}`;
+  },
   "dashboard.pull.exit": (code: string) => `git endete mit Code ${code}`,
   "dashboard.pull.ok": (time: string) => `zuletzt gepullt ${time}, ok`,
   "dashboard.pull.error": (time: string, error: string) => `Pull ${time} fehlgeschlagen: ${error}`,

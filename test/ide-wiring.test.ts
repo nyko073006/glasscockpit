@@ -16,9 +16,13 @@ describe("Netz nur im IDE-Server", () => {
     }
     expect('import { x } from "./ws-helper";').not.toMatch(NETZ_IMPORT);
   });
-  it("ws, node:http und node:net werden in src/ nur von src/host/ide-server.ts importiert", () => {
+  it("nur IDE-Server und lokaler Übergabe-Socket importieren Netzmodule", () => {
     const treffer = srcFiles().filter((f) => NETZ_IMPORT.test(readFileSync(f, "utf8"))).map(relativeToRoot);
-    expect(treffer).toEqual(["src/host/ide-server.ts"]);
+    expect(treffer.sort()).toEqual(["src/host/handoff-transfer.ts", "src/host/ide-server.ts"]);
+    const handoff = read("src/host/handoff-transfer.ts");
+    expect(handoff.match(/\.listen\(/g)).toHaveLength(1);
+    expect(handoff).toContain("server.listen(path,");
+    expect(handoff).toContain("[mcp, rpcPath], [events, hookPath]");
   });
   it("die Kerndateien der Brücke importieren nichts außer eigenen Modulen", () => {
     for (const f of ["src/core/ide-protocol.ts", "src/core/ide-clients.ts"]) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CODE_TOOLTIP_LINES, CODE_TOOLTIP_LINE_LEN, HANDOFF_BUTTON_LABEL } from "../src/core/constants";
 import { type CodeBlock, lastHandoffBlock } from "../src/core/transcript-code";
-import { HandoffKeeper, barItems, codeTooltip, mayRescan, statChanged, tailStart } from "../src/core/transcript-poll";
+import { HandoffKeeper, awaitTranscriptWrite, barItems, codeTooltip, mayRescan, statChanged, tailStart } from "../src/core/transcript-poll";
 
 describe("statChanged", () => {
   it("liest beim ersten Mal", () => {
@@ -231,4 +231,17 @@ describe("Sitzungswechsel nach /clear: Cockpit-id bleibt, das Claude-Transkript 
   function kinds(items: ReturnType<typeof barItems>): string[] {
     return items.map((i) => i.kind);
   }
+});
+
+describe("awaitTranscriptWrite (Abend 54b)", () => {
+  const DONE = 1_000_000;
+  it("mtime vor dem Fertig: weiter warten", () => expect(awaitTranscriptWrite(DONE - 1, DONE, DONE, DONE + 100, 3000)).toBe(true));
+  it("mtime unbekannt: weiter warten", () => expect(awaitTranscriptWrite(null, DONE, DONE, DONE + 100, 3000)).toBe(true));
+  it("mtime gleich dem Fertig: fertig", () => expect(awaitTranscriptWrite(DONE, DONE, DONE, DONE + 100, 3000)).toBe(false));
+  it("mtime nach dem Fertig: fertig", () => expect(awaitTranscriptWrite(DONE + 100, DONE, DONE, DONE + 100, 3000)).toBe(false));
+  it("Obergrenze ab Beginn des Wartens, nicht ab dem Fertig", () => {
+    expect(awaitTranscriptWrite(DONE - 6000, DONE - 5000, DONE, DONE + 2999, 3000)).toBe(true);
+    expect(awaitTranscriptWrite(DONE - 6000, DONE - 5000, DONE, DONE + 3000, 3000)).toBe(false);
+    expect(awaitTranscriptWrite(null, DONE, DONE, DONE + 3000, 3000)).toBe(false);
+  });
 });

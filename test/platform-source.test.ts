@@ -169,7 +169,7 @@ describe("Plattform an den Aufrufen im Host", () => {
     // Positivprobe: main.ts, handoff-vault, feed-source, research-card, usage-card, telegram-send: mindestens 10 Aufrufe.
     expect(calls.length).toBeGreaterThanOrEqual(10);
     expect(new Set(calls.map((c) => c.file))).toEqual(
-      new Set(["src/main.ts", "src/host/handoff-vault.ts", "src/host/feed-source.ts", "src/host/research-card.ts", "src/host/usage-card.ts", "src/host/telegram-send.ts"]),
+      new Set(["src/main.ts", "src/host/handoff-vault.ts", "src/host/handoff-write.ts", "src/host/feed-source.ts", "src/host/research-card.ts", "src/host/usage-card.ts", "src/host/telegram-send.ts"]),
     );
     expect(calls.filter((c) => c.args.length < 3).map((c) => `${c.file}: expandHome(${c.args.join(", ")})`)).toEqual([]);
   });
