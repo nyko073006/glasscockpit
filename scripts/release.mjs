@@ -1,4 +1,4 @@
-// Release-Dateien bauen: erst Build, dann Portal-Lint, dann check:public, dann packen nach dist/ (Komplett-ZIP, zwei Native-ZIPs, Einzeldateien).
+// Release-Dateien bauen: erst Build, dann Portal-Lint, dann check:public, dann packen nach dist/ (Komplett-ZIP, Starter-Vault, vier Native-ZIPs, Einzeldateien).
 // Keine Veröffentlichung: Tag und GitHub-Release macht ein Mensch nach der Abnahme.
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
@@ -17,7 +17,7 @@ for (const skript of ["build", "lint:portal", "check:public"]) {
 
 try {
   const zip = packRelease({ root: ROOT, ptyQuelle: join(ROOT, "node_modules", "node-pty") });
-  console.log(`Release ok: ${zip} (Native-ZIPs und Einzeldateien daneben in dist/)`);
+  console.log(`Release ok: ${zip} (Starter-Vault, Native-ZIPs und Einzeldateien daneben in dist/)`);
 } catch (fehler) {
   console.error(`Release abgebrochen: ${fehler instanceof Error ? fehler.message : fehler}`);
   process.exit(1);

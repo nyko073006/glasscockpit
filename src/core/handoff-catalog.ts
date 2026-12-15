@@ -19,7 +19,9 @@ export function catalog(files: readonly CatalogFile[], parse: YamlParse): Catalo
     const { fields, body } = readFrontmatter(file.content, parse);
     if (file.source === "vault" && (fields.status !== "offen" ||
         !markTakenUp(file.content, isoDay(new Date(file.mtime))).ok)) continue;
-    if (file.source === "worktree" && !/handoff/i.test(file.name) && !fields.status) continue;
+    if (/^\s*>\s*(?:Ü|Ue)bernommen von\s/i.test(body)) continue;
+    // Ältere Projekt-Handoffs ohne Status bleiben über ihren Dateinamen auffindbar.
+    if (file.source === "worktree" && (fields.status ? fields.status !== "offen" : !/handoff/i.test(file.name))) continue;
     const title = fields.titel || fields.title || /^#\s+([^\n]+)/m.exec(body)?.[1].trim() || file.name;
     const day = createdOf(frontmatter ?? "", file.name, true) ?? isoDay(new Date(file.mtime));
     const key = JSON.stringify([file.main, file.name, file.content]);

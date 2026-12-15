@@ -6,6 +6,11 @@ export type SnapshotRead = { kind: "missing" } | { kind: "ok"; text: string } | 
 
 /** Schnappschuss der Statuszeile lesen. Fehlt die Datei, ist das kein Fehler: es gab noch keine Antwort. */
 export async function readSnapshotFile(path: string): Promise<SnapshotRead> {
+  return readOptionalTextFile(path);
+}
+
+/** Textdatei lesen, die fehlen darf (etwa thresholds.json vor dem ersten Schreiben). */
+export async function readOptionalTextFile(path: string): Promise<SnapshotRead> {
   try {
     return { kind: "ok", text: await readFile(path, "utf8") };
   } catch (fehler) {

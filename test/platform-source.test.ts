@@ -234,7 +234,8 @@ describe("Plattform an den Aufrufen im Host", () => {
   });
   it("Repo-Ampel und Tageszählung teilen eine Auflösung des Projekte-Ordners", () => {
     const main = readSrc("src/main.ts");
-    expect(main.match(/listGitRepos\(projectsRoot\(\)\)/g)).toHaveLength(2);
+    expect(main.match(/const repoList = \(\) => listAllGitRepos\(projectsRoot\(\), parseExtraDirs\(store\.settings\(\)\.extraProjectDirs, home, platform\), platform\)/g)).toHaveLength(1);
+    expect(main.match(/list: repoList,/g)).toHaveLength(2);
     expect(main).toMatch(/const projectsRoot = \(\): string => expandHome\(store\.settings\(\)\.projectsRoot, home, platform\)/);
   });
   it("Ton (Abend 43): terminal-view reicht Plattform und SystemRoot an effectiveSoundFile und die Plattform an playSound", () => {

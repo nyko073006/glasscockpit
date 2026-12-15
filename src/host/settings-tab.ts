@@ -90,6 +90,7 @@ export class CockpitSettingTab extends PluginSettingTab {
           { recent: t["settings.newSessionOrder.opt.recent"], alpha: t["settings.newSessionOrder.opt.alpha"] },
         ),
         this.textField("hiddenProjectDirs", t["settings.hiddenProjectDirs.name"], t["settings.hiddenProjectDirs.desc"]),
+        this.textField("extraProjectDirs", t["settings.extraProjectDirs.name"], t["settings.extraProjectDirs.desc"]),
         ...(this.platform === "win32"
           ? [this.textField("windowsShell", t["settings.windowsShell.name"], t["settings.windowsShell.desc"])]
           : []),

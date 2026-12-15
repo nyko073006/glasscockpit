@@ -1,10 +1,30 @@
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { dirKey } from "../core/new-session";
+import type { Platform } from "../core/platform-path";
 import { asError } from "../core/as-error";
 import { GIT_STATUS_TIMEOUT_MS } from "../core/constants";
 import { DAY_LOG_SEP } from "../core/day-stats";
+
+/** Name eines Repo-Ordners: letzter Teil, bei der Wurzel (leer) der volle Pfad. */
+export function repoNameOf(dir: string): string {
+  return basename(dir) || dir;
+}
+
+/** Repos unter root plus jeder weitere Ordner mit `.git` (Name = Ordnername); ohne Doppel nach normalisiertem dir, Reihenfolge: root zuerst. */
+export async function listAllGitRepos(root: string, extra: readonly string[], platform: Platform): Promise<Array<{ name: string; dir: string }>> {
+  const repos = await listGitRepos(root);
+  const seen = new Set(repos.map((r) => dirKey(platform, r.dir)));
+  for (const dir of extra) {
+    const key = dirKey(platform, dir);
+    if (seen.has(key) || !existsSync(join(dir, ".git"))) continue;
+    seen.add(key);
+    repos.push({ name: repoNameOf(dir), dir });
+  }
+  return repos;
+}
 
 /** Direkte Unterordner von `root`, die ein Git-Repo sind (`.git` als Ordner oder, in Worktrees, als Datei). Fehlt `root`: leer. */
 export async function listGitRepos(root: string): Promise<Array<{ name: string; dir: string }>> {

@@ -56,6 +56,8 @@ export const deSettings: { [K in keyof typeof enSettings]: Texts[K] } = {
   "settings.newSessionOrder.opt.recent": "Zuletzt benutzt",
   "settings.newSessionOrder.opt.alpha": "Alphabetisch",
   "settings.hiddenProjectDirs.name": "Ausgeblendete Ordner",
+  "settings.extraProjectDirs.name": "Weitere Projektordner",
+  "settings.extraProjectDirs.desc": "Ordner außerhalb des Projektordners, die in „Neue Sitzung“, Repo-Ampel und Tageszählung erscheinen. Absolute Pfade, durch Semikolon getrennt, ~ steht für dein Home-Verzeichnis. Leer = keine.",
   "settings.hiddenProjectDirs.desc": "Diese Unterordner des Projektordners erscheinen nicht in „Neue Sitzung“. Mehrere mit Komma trennen. Leer = alle zeigen.",
   "settings.windowsShell.name": "Shell unter Windows",
   "settings.windowsShell.desc": "Leer = automatisch: PowerShell 7 (pwsh.exe), sonst Windows PowerShell.",

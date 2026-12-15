@@ -54,6 +54,8 @@ export const enSettings = {
   "settings.newSessionOrder.opt.recent": "Recently used",
   "settings.newSessionOrder.opt.alpha": "Alphabetical",
   "settings.hiddenProjectDirs.name": "Hidden folders",
+  "settings.extraProjectDirs.name": "Additional project folders",
+  "settings.extraProjectDirs.desc": "Folders outside the project folder that appear in \"New session\", the repo traffic light and the daily count. Absolute paths, separated by semicolons; ~ stands for your home directory. Empty = none.",
   "settings.hiddenProjectDirs.desc": "These subfolders of the project folder do not appear in \"New session\". Separate several with commas. Empty = show all.",
   "settings.windowsShell.name": "Shell on Windows",
   "settings.windowsShell.desc": "Empty = automatic: PowerShell 7 (pwsh.exe), otherwise Windows PowerShell.",

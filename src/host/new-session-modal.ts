@@ -1,12 +1,12 @@
 import { LocalizedSuggestModal } from "./localized-suggest-modal";
 import type { DialogLanguage } from "./dialog-language";
 import { type App, type FuzzyMatch, Notice, setIcon } from "obsidian";
-import { readdirSync } from "fs";
+import { existsSync, readdirSync, statSync } from "fs";
 import { homedir } from "os";
 import { hostPlatform } from "./host-platform";
 import { type SessionProgram } from "../core/programs";
 import { ChoiceModal } from "./file-viewer-modal";
-import { type SessionChoice, handoffLabel, loadProjectDirs, parseHiddenDirs, sessionChoices, vaultFirst } from "../core/new-session";
+import { type SessionChoice, handoffLabel, loadProjectDirs, parseExtraDirs, parseHiddenDirs, sessionChoices, vaultFirst } from "../core/new-session";
 
 export interface NewSessionDeps extends DialogLanguage {
   vaultPath: () => string;
@@ -14,6 +14,8 @@ export interface NewSessionDeps extends DialogLanguage {
   projectsRoot: () => string;
   /** Nachtrag Abend 41: Einstellung „Ausgeblendete Ordner“ (Rohtext), bei jedem Öffnen frisch gelesen. */
   hiddenDirs: () => string;
+  /** Einstellung „Weitere Projektordner“ (Rohtext), bei jedem Öffnen frisch gelesen. */
+  extraDirs: () => string;
   /** Abend 19h: Einträge „Weiter: …“, beim Öffnen frisch gelesen. */
   handoffs: SessionChoice[];
   /** Nachtrag 40a: Leser „zuletzt benutzt“ oder undefined (Einstellung „Alphabetisch“); bei jedem Aufruf frisch, innerhalb eines Dialogs derselbe Leser. */
@@ -53,7 +55,10 @@ export class NewSessionModal extends LocalizedSuggestModal<SessionChoice> {
       if (!this.warned) new Notice(this.t["dialog.projectsError"](root, error), 10000);
       this.warned = true;
     }
-    const choices = sessionChoices(this.deps.vaultPath(), home, root, dirs, this.deps.lastUsed(), parseHiddenDirs(this.deps.hiddenDirs()), hostPlatform());
+    const extra = parseExtraDirs(this.deps.extraDirs(), home, hostPlatform()).filter((d) => {
+      try { return existsSync(d) && statSync(d).isDirectory(); } catch { return false; }
+    });
+    const choices = sessionChoices(this.deps.vaultPath(), home, root, dirs, this.deps.lastUsed(), parseHiddenDirs(this.deps.hiddenDirs()), hostPlatform(), extra);
     return [...this.handoffs, ...choices];
   }
 
@@ -70,7 +75,8 @@ export class NewSessionModal extends LocalizedSuggestModal<SessionChoice> {
       const rank = new Map(this.handoffs.map((choice, index) => [choice, index]));
       catalog.sort((a, b) => rank.get(a.item)! - rank.get(b.item)!);
     }
-    return [...catalog, ...r.filter(m => m.item.handoff), ...r.filter(m => !m.item.catalog && !m.item.handoff)];
+    // Erst nach der Suche begrenzen, damit ältere Handoffs erreichbar bleiben.
+    return [...catalog.slice(0, 10), ...r.filter(m => m.item.handoff), ...r.filter(m => !m.item.catalog && !m.item.handoff)];
   }
 
   getItemText(item: SessionChoice): string {

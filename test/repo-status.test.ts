@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseDayLog, startOfLocalDay } from "../src/core/day-stats";
 import { parseGitStatus } from "../src/core/git-status";
 import { groupByCommonDir } from "../src/core/day-stats";
-import { listGitRepos, runGitDayLog, runGitIdentity, runGitStatus } from "../src/host/repo-status";
+import { listAllGitRepos, listGitRepos, repoNameOf, runGitDayLog, runGitIdentity, runGitStatus } from "../src/host/repo-status";
 
 let dir = "";
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "cockpit-repos-")); });
@@ -188,5 +188,33 @@ describe("Worktree zählt mit seinem Hauptrepo einmal (echtes git)", () => {
     repos[0].commonDir = a.commonDir; repos[0].isMain = repos.find((r) => r.name === "haupt") === repos[0];
     repos[1].commonDir = a.commonDir; repos[1].isMain = repos[1].name === "haupt";
     expect(groupByCommonDir(repos)).toEqual([{ name: "haupt", dir: main }]);
+  });
+});
+
+describe("listAllGitRepos", () => {
+  it("root-Repos zuerst, Extra mit .git dazu, Extra ohne .git und Doppel (andere Schreibweise) fallen weg", async () => {
+    const root = join(dir, "root");
+    const aussen = join(dir, "aussen");
+    await mkdir(join(root, "a", ".git"), { recursive: true });
+    await mkdir(join(aussen, "x", ".git"), { recursive: true });
+    await mkdir(join(aussen, "ohne"), { recursive: true });
+    const repos = await listAllGitRepos(root, [join(aussen, "x"), join(aussen, "ohne"), join(root, "a") + "/./", join(aussen, "fehlt")], "darwin");
+    expect(repos).toEqual([{ name: "a", dir: join(root, "a") }, { name: "x", dir: join(aussen, "x") }]);
+  });
+  it("projectsRoot leer: nur die Extras", async () => {
+    await mkdir(join(dir, "e", ".git"), { recursive: true });
+    expect(await listAllGitRepos("", [join(dir, "e")], "darwin")).toEqual([{ name: "e", dir: join(dir, "e") }]);
+  });
+});
+
+describe("listAllGitRepos: Worktree und Name", () => {
+  it(".git als Datei (Worktree) im Extra-Ordner zählt als Repo", async () => {
+    await mkdir(join(dir, "wt"));
+    await writeFile(join(dir, "wt", ".git"), "gitdir: /irgendwo");
+    expect(await listAllGitRepos("", [join(dir, "wt")], "darwin")).toEqual([{ name: "wt", dir: join(dir, "wt") }]);
+  });
+  it("Name bei der Wurzel (leerer basename) ist der volle Pfad", () => {
+    expect(repoNameOf("/")).toBe("/");
+    expect(repoNameOf("/a/b")).toBe("b");
   });
 });

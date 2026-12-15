@@ -153,7 +153,7 @@ describe("composeRadars", () => {
 });
 
 const teile = (over: Partial<FeedParts> = {}): FeedParts => ({
-  handoffs: [], handoffCheck: null, sessions: [], active: null, sessionFiles: new Map(), tokens: null, focus: [], vault: null, repos: null, day: null, radarLamps: new Map(),
+  handoffs: [], handoffCheck: null, sessions: [], active: null, sessionFiles: new Map(), tokens: null, focus: [], vault: null, repos: null, day: null, radarLamps: new Map(), home: "/h", platform: "darwin",
   settings: { ...DEFAULT_SETTINGS }, ...over,
 });
 

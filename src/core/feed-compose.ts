@@ -4,6 +4,8 @@ import type { OpenHandoff } from "./handoffs";
 import type { RadarFileLamp } from "./radar-lamp";
 import { RADAR_SLOTS } from "./constants";
 import { isUnset } from "./unset";
+import { parseExtraDirs } from "./new-session";
+import type { Platform } from "./platform-path";
 import type { CockpitSettings } from "./settings";
 import { isStale, type SessionFile } from "./session-file";
 import type { CounterState } from "./usage";
@@ -28,7 +30,10 @@ export interface FeedParts {
   day: CockpitFeed["day"];
   /** Gelesene Lampen nach stateFile (so, wie er in den Einstellungen steht); fehlt einer, gilt er als noch nicht gelesen. */
   radarLamps: ReadonlyMap<string, RadarFileLamp>;
-  settings: Pick<CockpitSettings, "radars" | "projectsRoot" | "briefingsDir" | "inboxDir" | "indexFile" | "dailyDir" | "nextEffort" | "telegramOnDone" | "telegramOnQuestion" | "alertSound" | "alertBanner">;
+  /** Home und Plattform des Rechners für `~` und die Pfadprüfung der weiteren Projektordner (vom Aufrufer, nie aus process). */
+  home: string;
+  platform: Platform;
+  settings: Pick<CockpitSettings, "radars" | "projectsRoot" | "extraProjectDirs" | "briefingsDir" | "inboxDir" | "indexFile" | "dailyDir" | "nextEffort" | "telegramOnDone" | "telegramOnQuestion" | "alertSound" | "alertBanner">;
 }
 
 export function composeFeed(p: FeedParts): CockpitFeed {
@@ -43,7 +48,7 @@ export function composeFeed(p: FeedParts): CockpitFeed {
     day: p.day,
     radars: composeRadars(p.settings.radars, p.radarLamps),
     unset: {
-      projects: isUnset(p.settings.projectsRoot), briefings: isUnset(p.settings.briefingsDir),
+      projects: isUnset(p.settings.projectsRoot) && parseExtraDirs(p.settings.extraProjectDirs, p.home, p.platform).length === 0, briefings: isUnset(p.settings.briefingsDir),
       inbox: isUnset(p.settings.inboxDir), index: isUnset(p.settings.indexFile), daily: isUnset(p.settings.dailyDir),
     },
     effort: p.settings.nextEffort,

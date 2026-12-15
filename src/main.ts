@@ -50,7 +50,7 @@ import { readExclusion } from "./host/exclusion-vault";
 import { readOpenHandoffs, readCatalogFiles, settingPaths, effectiveHandoffRoots, catalogEnabled } from "./host/handoff-vault";
 import { createDebounce } from "./core/debounce";
 import { readFocus, readVaultState } from "./host/feed-vault";
-import { listGitRepos, runGitDayLog, runGitIdentity, runGitStatus } from "./host/repo-status";
+import { listAllGitRepos, runGitDayLog, runGitIdentity, runGitStatus } from "./host/repo-status";
 import { createTasksFile } from "./host/tasks-card";
 import { nodeDiscoveryFs } from "./host/discovery-fs";
 import { PullController } from "./host/git-pull";
@@ -59,7 +59,7 @@ import { IdeBridge } from "./host/ide-bridge";
 import { Launcher, type SpawnPlan } from "./host/launcher";
 import { LaunchModal } from "./host/launch-modal";
 import { CockpitSettingTab } from "./host/settings-tab";
-import { type SessionChoice, handoffChoices } from "./core/new-session";
+import { type SessionChoice, handoffChoices, parseExtraDirs } from "./core/new-session";
 import { awaitRunning, fillHandoffPrompt, isoDay, markDismissed, markTakenUp, touchesHandoffs } from "./core/handoffs";
 import { ProgramModal, NewSessionModal } from "./host/new-session-modal";
 import { createLastUsed } from "./host/last-used";
@@ -79,7 +79,7 @@ import { FileViewerModal } from "./host/file-viewer-modal";
 import { hostPlatform, obsidianLanguage, vaultBasePath } from "./host/host-platform";
 import { resolveLanguage, texts, type Reason, type Language } from "./core/i18n";
 import { openVaultFile } from "./host/vault-open";
-import { transcriptFs, writeFileAtomic } from "./host/usage-fs";
+import { readOptionalTextFile, transcriptFs, writeFileAtomic } from "./host/usage-fs";
 
 /** `app.commands` steht nicht in der öffentlichen obsidian.d.ts, die Funktion gibt es seit Jahren (Hotkeys, Befehlspalette). */
 
@@ -210,8 +210,10 @@ export default class GlasscockpitPlugin extends Plugin {
 
     // Schwellen eine Quelle (Abend 18, Festlegung 1): contextWarn und contextHandoff gehen atomar an das Statuszeilen-Skript,
     // beim Laden und bei jeder Änderung; Schreibfehler nur in die Konsole.
+    const thresholdsPath = expandHome(THRESHOLDS_FILE, home, hostPlatform());
     const thresholds = new ThresholdsSync({
-      write: (text) => writeFileAtomic(expandHome(THRESHOLDS_FILE, home, hostPlatform()), text),
+      read: () => readOptionalTextFile(thresholdsPath),
+      write: (text) => writeFileAtomic(thresholdsPath, text),
       log: (m) => console.warn(m),
     });
     void thresholds.sync(store.settings());
@@ -484,14 +486,15 @@ export default class GlasscockpitPlugin extends Plugin {
     // Quelle des Feeds. Gelesen wird beim Öffnen, im Pull-Takt und im Zähler-Takt, nur bei offenem Dashboard.
     // Ein Projekte-Ordner für Repo-Ampel und Tageszählung (das Menü „Neue Sitzung“ löst ihn über loadProjectDirs mit derselben expandHome auf).
     const projectsRoot = (): string => expandHome(store.settings().projectsRoot, home, platform);
+    const repoList = () => listAllGitRepos(projectsRoot(), parseExtraDirs(store.settings().extraProjectDirs, home, platform), platform);
     const repoScan = new RepoScan({
-      list: () => listGitRepos(projectsRoot()),
+      list: repoList,
       status: async (dir) => runGitStatus(dir, withPathDirs(process.env, await launcher.pathDirs(), platform)),
       log: (m) => console.warn(m),
     });
     // LOC und Commits heute (Abend 19): eigener Scanner neben der Repo-Ampel, gleiche Repo-Liste, gleiches Zeitlimit, gleicher Takt.
     const dayScan = new DayScan({
-      list: () => listGitRepos(projectsRoot()),
+      list: repoList,
       identity: async (dir) => runGitIdentity(dir, withPathDirs(process.env, await launcher.pathDirs(), platform)),
       dayLog: async (dir, since) => runGitDayLog(dir, since, withPathDirs(process.env, await launcher.pathDirs(), platform)),
       now: () => new Date(),
@@ -1001,6 +1004,7 @@ export default class GlasscockpitPlugin extends Plugin {
       programName: selected.kind === "claude" ? undefined : selected.name,
       projectsRoot: () => store.settings().projectsRoot,
       hiddenDirs: () => store.settings().hiddenProjectDirs,
+      extraDirs: () => store.settings().extraProjectDirs,
       handoffs,
       // Eine Lesefunktion je geöffnetem Dialog (der Zwischenspeicher gilt nur für ihn), die Einstellung wird bei jedem Aufruf frisch gelesen.
       lastUsed: selected.kind === "claude" ? (() => {

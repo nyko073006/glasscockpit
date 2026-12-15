@@ -1,7 +1,8 @@
 import { texts } from "./i18n";
 import type { Texts } from "./texts/en";
 // Auswahl für „Neue Sitzung“ (Abend 7).
-import { lastSegment, joinPath, type Platform } from "./platform-path";
+import { posix, win32 } from "node:path";
+import { lastSegment, joinPath, isAbsolutePath, trimTrailingSep, type Platform } from "./platform-path";
 import { expandHome } from "./settings";
 import { fillHandoffPrompt, type OpenHandoff } from "./handoffs";
 import { isUnset } from "./unset";
@@ -40,6 +41,48 @@ export function parseHiddenDirs(text: string): string[] {
   return text.split(",").map((t) => t.trim()).filter((t) => t !== "");
 }
 
+/** Pfad ohne `.`-Segmente und doppelte Trenner (win32: `/` wird `\\`), Trenner am Ende weg, Wurzel bleibt ("/" bzw. "C:\\"). */
+export function normalizeDir(platform: Platform, p: string): string {
+  // `..` wird nie zusammengezogen (ein fehlender Zwischenordner würde sonst übersprungen); parseExtraDirs verwirft solche Pfade.
+  if (hasDotDot(platform, p)) return trimTrailingSep(platform, p);
+  return trimTrailingSep(platform, platform === "win32" ? win32.normalize(p) : posix.normalize(p));
+}
+
+/** Enthält p ein `..`-Segment? Trenner: `/`, unter win32 auch `\\`. */
+function hasDotDot(platform: Platform, p: string): boolean {
+  return p.split(platform === "win32" ? /[\\/]+/ : /\/+/).includes("..");
+}
+
+/**
+ * Vergleichsschlüssel für „derselbe Ordner“: normalisiert, unter win32 ohne Rücksicht auf Groß-/Kleinschreibung.
+ * Anders als normalizeDir zieht er `..` lexikalisch zusammen (nur für den Vergleich, etwa bei projectsRoot „/h/test/..“);
+ * Pfadwerte und Existenzprüfung bleiben unberührt.
+ */
+export function dirKey(platform: Platform, p: string): string {
+  const n = trimTrailingSep(platform, platform === "win32" ? win32.normalize(p) : posix.normalize(p));
+  return platform === "win32" ? n.toLocaleLowerCase("en") : n;
+}
+
+/** Einstellung „Weitere Projektordner“: an Semikolon trennen, trimmen, leere weg, ~ auflösen, nicht absolute weg, normalisieren, Duplikate weg. */
+export function parseExtraDirs(text: string, home: string, platform: Platform = "darwin"): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of text.split(";")) {
+    const t = raw.trim();
+    if (t === "") continue;
+    // `..` auf dem Rohtext prüfen: expandHome zieht unter win32 sonst vorher zusammen („~\\nichtda\\..\\src“).
+    if (hasDotDot(platform, t)) continue;
+    const abs = expandHome(t, home, platform);
+    if (!isAbsolutePath(platform, abs)) continue;
+    const dir = normalizeDir(platform, abs);
+    const key = dirKey(platform, dir);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(dir);
+  }
+  return out;
+}
+
 /** Name des Claude-Projektordners unter ~/.claude/projects: jedes Zeichen außer A-Z, a-z, 0-9 wird zu „-“ (wie Claude Code). */
 export function claudeProjectDirName(cwd: string): string {
   return cwd.replace(/[^A-Za-z0-9]/g, "-");
@@ -59,13 +102,24 @@ export function sessionChoices(
   lastUsed?: (cwd: string) => number,
   hidden: readonly string[] = [],
   platform: Platform = "darwin",
+  extraDirs: readonly string[] = [],
 ): SessionChoice[] {
   const root = projectsRoot.replace(/\/+$/, "");
   const hide = new Set(hidden.map((h) => h.toLocaleLowerCase("de")));
-  const alpha = dirs
+  const all = dirs
     .filter((d) => !d.startsWith(".") && !hide.has(d.toLocaleLowerCase("de")))
-    .sort((a, b) => a.localeCompare(b, "de"))
     .map((d) => ({ label: `claude in ${d}`, cwd: platform === "win32" ? joinPath(platform, projectsRoot, d) : `${root}/${d}`, baseName: d }));
+  // Weitere Projektordner: Existenz hat der Aufrufer geprüft; ausgeblendete Namen gelten nur für projectsRoot.
+  // Kein Doppel zu Projektordnern, Vault und Home.
+  const taken = new Set([...all.map((p) => p.cwd), vault, home].map((p) => dirKey(platform, p)));
+  for (const dir of extraDirs) {
+    const key = dirKey(platform, dir);
+    if (taken.has(key)) continue;
+    taken.add(key);
+    const name = lastSegment(platform, dir) || dir;
+    all.push({ label: `claude in ${name}`, cwd: dir, baseName: name });
+  }
+  const alpha = all.sort((a, b) => a.baseName.localeCompare(b.baseName, "de"));
   const projects = lastUsed
     ? alpha
         .map((p) => {

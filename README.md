@@ -41,6 +41,19 @@ Windows is supported alongside macOS, with these differences.
 
 ## Installation
 
+### Start with a new vault
+
+[Download the starter vault (ZIP)](https://github.com/nyko073006/glasscockpit/releases/latest/download/glasscockpit-starter-vault.zip) · German content and plugin language · Obsidian Desktop 1.13 or later on macOS or Windows
+
+1. Unzip the download in a new location. Keep your existing vault separate.
+2. In Obsidian, choose “Open folder as vault” and select **Glasscockpit Starter**, the folder containing `Index.md`. Open “Index” if it does not appear automatically.
+3. The ZIP includes Glasscockpit and its terminal libraries. Enable community plugins only if you trust the source. Check Settings → Community plugins if Glasscockpit is disabled.
+4. Tick the first task in “TASKS”. Press ⌘ P or Ctrl P and choose “Glasscockpit: Dashboard öffnen”. Click “Heute” and expand “Erledigt” to see your completed task.
+
+Try the offline Pausenlotse page, daily notes, project hub, issue log, handoffs and reusable `CLAUDE.md`. Only AI sessions require a configured CLI. Automatic handoffs are off. The plugin can read local Claude data and writes thresholds to your user profile. See [Disclosures](#disclosures). For updates, update the plugin alone. Never unpack the starter over your notes.
+
+### Install Glasscockpit in an existing vault
+
 **Option A: without the ZIP (community plugins or BRAT).**
 
 1. Install the plugin from the community plugins list in Obsidian or with BRAT (repository `nyko073006/glasscockpit`). Both fetch `main.js`, `manifest.json` and `styles.css` only.
@@ -49,7 +62,7 @@ Windows is supported alongside macOS, with these differences.
 
 **Option B: the complete ZIP.**
 
-1. Download the ZIP from the GitHub release: [https://github.com/nyko073006/glasscockpit/releases/latest](https://github.com/nyko073006/glasscockpit/releases/latest)
+1. Download the versioned plugin ZIP (`glasscockpit-<version>.zip`) from the GitHub release: [https://github.com/nyko073006/glasscockpit/releases/latest](https://github.com/nyko073006/glasscockpit/releases/latest)
 2. Unzip it. You get a folder `glasscockpit` with `main.js`, `manifest.json`, `styles.css` and `native/`.
 3. Move the folder to `<your vault>/.obsidian/plugins/`.
 4. In Obsidian, open Settings, Community plugins, and enable Glasscockpit.
@@ -61,6 +74,43 @@ Windows is supported alongside macOS, with these differences.
 ## First steps
 
 Open the command palette and choose “New session”, then choose a program and a working folder. To see the dashboard, choose “Open dashboard”.
+
+### Recommended vault structure (optional)
+
+If your repo is at `~/Code/MyApp`, go to Settings → Glasscockpit and enter the parent folder `~/Code` under "Project folder". Then choose "New session" → "Claude Code" → "MyApp". Your `CLAUDE.md` and your `memory/` folder can stay in the repo.
+
+An empty vault is enough to start. If you want to collect tasks and handoffs for several projects, you can set it up like this.
+
+```text
+Vault/
+├── CLAUDE.md
+├── Index.md
+├── TASKS.md
+├── 00 Context/
+├── 01 Inbox/
+├── 02 Projects/
+│   └── MyApp/
+│       ├── MyApp - PMO HUB.md
+│       ├── Error log.md
+│       └── Handoffs/
+├── 03 Areas/
+├── 04 Resources/
+├── 05 Daily Notes/
+├── 06 Archiv/
+└── 07 Anhaenge/
+```
+
+**Tasks.** Create `TASKS.md` in the vault with Markdown checkboxes such as `- [ ] Test login`, and enter `TASKS.md` under "Task list". Glasscockpit does not import tasks from your repos.
+
+**Handoffs.** Enter `02 Projects` under "Project folder (vault)" and `Handoffs` under "Handoff subfolder". How to continue a session is described under [Handoffs](#handoffs).
+
+**Link a project.** So the next session starts in the right repo, put this block at the very top of `MyApp - PMO HUB.md` and adjust the path.
+
+```yaml
+---
+repo: ~/Code/MyApp
+---
+```
 
 ### Language and programs
 

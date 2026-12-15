@@ -8,3 +8,4 @@ handoffs/
 deploy.local.json
 CLAUDE.local.md
 dist
+.superpowers/

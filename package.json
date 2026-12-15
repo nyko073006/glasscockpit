@@ -1,6 +1,6 @@
 {
   "name": "glasscockpit",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "Run Claude Code, Codex, and custom commands in terminal tabs with a cockpit dashboard.",
@@ -44,7 +44,7 @@
     "@codemirror/state": "6.5.0",
     "@codemirror/view": "6.38.6",
     "node-pty": "1.1.0",
-    "ws": "8.22.0",
+    "ws": "8.23.2",
     "yaml": "2.9.1"
   }
 }

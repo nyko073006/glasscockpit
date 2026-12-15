@@ -202,7 +202,7 @@ describe("Cockpit-Ansicht: Schalter und Optik", () => {
     expect(modalCall).toMatch(/settings\(\)\.newSessionOrder === "recent"/);
     expect(modalCall).toMatch(/createLastUsed\(\)/);
     const modal = read("src/host/new-session-modal.ts");
-    expect(modal).toMatch(/sessionChoices\(this\.deps\.vaultPath\(\), home, root, dirs, this\.deps\.lastUsed\(\), parseHiddenDirs\(this\.deps\.hiddenDirs\(\)\), hostPlatform\(\)\)/);
+    expect(modal).toMatch(/sessionChoices\(this\.deps\.vaultPath\(\), home, root, dirs, this\.deps\.lastUsed\(\), parseHiddenDirs\(this\.deps\.hiddenDirs\(\)\), hostPlatform\(\), extra\)/);
     expect(modal).toMatch(/lastUsed: \(\) => \(\(cwd: string\) => number\) \| undefined;/);
   });
   it("Ausgeblendete Ordner (Nachtrag Abend 41): main liest die Einstellung bei jedem Öffnen, der Dialog reicht parseHiddenDirs(...) als sechstes Argument an sessionChoices", () => {
@@ -210,7 +210,9 @@ describe("Cockpit-Ansicht: Schalter und Optik", () => {
     const open = main.slice(main.indexOf("private async openNewSessionModal"));
     const modalCall = open.slice(open.indexOf("new NewSessionModal("));
     expect(modalCall).toMatch(/hiddenDirs: \(\) => store\.settings\(\)\.hiddenProjectDirs,/);
+    expect(modalCall).toMatch(/extraDirs: \(\) => store\.settings\(\)\.extraProjectDirs,/);
     const modal = read("src/host/new-session-modal.ts");
+    expect(modal).toMatch(/const extra = parseExtraDirs\(this\.deps\.extraDirs\(\), home, hostPlatform\(\)\)\.filter\(\(d\) => \{\s*try \{ return existsSync\(d\) && statSync\(d\)\.isDirectory\(\); \} catch \{ return false; \}\s*\}\);/);
     expect(modal).toMatch(/hiddenDirs: \(\) => string;/);
     expect(modal).toMatch(/import \{[^}]*parseHiddenDirs[^}]*\} from "\.\.\/core\/new-session"/);
   });

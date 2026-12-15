@@ -1,7 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, symlinkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse } from "yaml";
+import { parseGeneratedAt } from "../src/core/vault-state";
+import { parseData } from "../src/core/session-model";
+import { readOpenHandoffs } from "../src/host/handoff-vault";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashTree } from "../scripts/lib/native-checksums";
 import { packRelease } from "../scripts/lib/release";
@@ -20,6 +24,7 @@ function fakeWurzel(ohne: string[] = [], version = "9.9.9"): string {
   const dir = mkdtempSync(join(tmpdir(), "glasscockpit-release-"));
   aufraeumen.push(dir);
   mkdirSync(join(dir, "build"));
+  cpSync(join(ROOT, "starter"), join(dir, "starter"), { recursive: true });
   const dateien: Record<string, string> = {
     "build/main.js": "// main",
     "build/styles.css": "/* css */",
@@ -219,5 +224,100 @@ describe.skipIf(ON_WINDOWS)("Abend 26 (3): Release-Assets für Store, BRAT und D
     mehr["darwin-arm64"]["lib/gibt-es-nicht.js"] = "1".repeat(64);
     expect(() => packRelease({ root: wurzel, ptyQuelle: PTY, checksums: mehr })).toThrow("gibt-es-nicht.js");
     expect(existsSync(join(wurzel, "dist"))).toBe(false);
+  });
+});
+
+describe.skipIf(ON_WINDOWS)("Optionaler Starter-Vault", () => {
+  const archiv = "glasscockpit-starter-vault.zip";
+
+  it("öffnet mit gültigen Einstellungen, einer offenen Übergabe und dem unveränderten Plugin", async () => {
+    const root = fakeWurzel();
+    const normal = packRelease({ root, ptyQuelle: PTY });
+    const zip = join(root, "dist", archiv);
+    expect(existsSync(zip), archiv).toBe(true);
+    const aus = join(root, "Probe mit Leerzeichen");
+    for (const file of [normal, zip]) execFileSync("unzip", ["-q", file, "-d", aus]);
+    const vault = join(aus, "Glasscockpit Starter");
+    const plugin = ".obsidian/plugins/glasscockpit";
+    const read = (path: string) => readFileSync(join(vault, path), "utf8");
+    const json = (path: string) => JSON.parse(read(path));
+    expect(hashTree(join(vault, plugin)).filter(e => e.path !== "data.json")).toEqual(hashTree(join(aus, "glasscockpit")));
+    expect(json(".obsidian/community-plugins.json")).toEqual(["glasscockpit"]);
+    const raw = json(plugin + "/data.json");
+    const { data, reason } = parseData(raw);
+    expect(reason).toBeNull();
+    expect(raw).toEqual({ schemaVersion: 1, sessions: [], settings: expect.any(Object) });
+    const s = data.settings;
+    expect(s).toMatchObject({ tasksFile: "TASKS.md", indexFile: "Index.md", dailyDir: "05 Daily Notes", inboxDir: "01 Inbox",
+      skipPermissions: false, codexSkipPermissions: false, projectsRoot: "", handoffProjects: "", handoffRootsEnabled: false,
+      remindersEnabled: false, telegramOnDone: false, telegramOnQuestion: false, autoHandoff: false, writeTokensFile: false });
+    expect(parseGeneratedAt(read(s.indexFile))).toBeInstanceOf(Date);
+    expect(read(s.tasksFile)).toMatch(/^- \[ \] /m);
+    const daily = json(".obsidian/daily-notes.json");
+    expect(daily).toMatchObject({ folder: s.dailyDir, format: "YYYY-MM-DD" });
+    expect(read(daily.template + ".md")).toContain("{{date");
+    expect(json(".obsidian/workspace.json").main.children[0].children[0].state.state.file).toBe(s.indexFile);
+    const handoffs = await readOpenHandoffs({
+      getFolderByPath(path) {
+        return { children: readdirSync(join(vault, path), { withFileTypes: true }).map(e => ({
+          name: e.name, path: path + "/" + e.name, extension: e.isDirectory() ? undefined : e.name.split(".").pop(),
+        })) };
+      },
+      cachedRead: async file => read(file.path),
+    }, s, parse, "", "darwin");
+    expect(handoffs.errors).toEqual([]);
+    expect(handoffs.items).toMatchObject([{ project: "Pausenlotse", repo: null, task: expect.stringContaining("5 Minuten") }]);
+
+    const files = hashTree(vault).map(e => e.path).filter(p => !p.startsWith(".obsidian/"));
+    expect(files).toEqual(expect.arrayContaining(["00 Kontext", "01 Inbox", "02 Projekte", "03 Bereiche", "04 Ressourcen",
+      "05 Daily Notes", "06 Archiv", "07 Anhaenge", "CLAUDE.md", "02 Projekte/Pausenlotse/Pausenlotse.html"]));
+    expect(json(".obsidian/app.json").attachmentFolderPath).toBe("07 Anhaenge");
+    for (const p of files.filter(p => p.endsWith(".md"))) {
+      const note = read(p);
+      if (note.startsWith("---\n")) parse(note.split("---\n")[1]);
+      // In Tabellen beendet ein ungeschützter Alias-Strich die Zelle vor dem Linkende.
+      expect(note, p).not.toMatch(/^\|.*\[\[[^\]\n|]*[^\\]\|[^\]\n]*\]\]/m);
+      for (const [, target] of note.matchAll(/\[\[([^#|\]]+)/g)) {
+        const name = target.endsWith(".html") ? target : target + ".md";
+        expect(files.filter(f => f === name || f.endsWith("/" + name)), p + " → " + target).toHaveLength(1);
+      }
+    }
+  });
+
+  it("ignoriert lokale Zusätze und ersetzt alte ZIP-Inhalte", () => {
+    const root = fakeWurzel();
+    const dir = join(root, "starter");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "privat.md"), "privat");
+    mkdirSync(join(root, "dist"));
+    const zip = join(root, "dist", archiv);
+    execFileSync("zip", ["-q", zip, "privat.md"], { cwd: dir });
+    packRelease({ root, ptyQuelle: PTY });
+    expect(zipListe(zip).some(e => e.name.endsWith("privat.md"))).toBe(false);
+  });
+
+  it.each(["build/main.js", "build/styles.css"])("stoppt bei externen Paketpfaden in %s", datei => {
+    const root = fakeWurzel();
+    writeFileSync(join(root, datei), "/* ../../anderer-ordner/node_modules/beispiel/datei */");
+    expect(() => packRelease({ root, ptyQuelle: PTY })).toThrow(/node_modules/);
+    expect(existsSync(join(root, "dist"))).toBe(false);
+  });
+
+  it.each(["// ../lokales-paket/index.js", "/* ../O'Neil/node_modules/stil/a.css */"])(
+    "verwirft externe esbuild-Quellkommentare wie %s", kommentar => {
+      const root = fakeWurzel();
+      writeFileSync(join(root, "build/main.js"), "\n" + kommentar);
+      expect(() => packRelease({ root, ptyQuelle: PTY })).toThrow(/Paketpfad/);
+    },
+  );
+
+  it("bricht bei einer verlinkten Vorlage vor dem Packen ab", () => {
+    const root = fakeWurzel();
+    const dir = join(root, "starter");
+    mkdirSync(dir, { recursive: true });
+    rmSync(join(dir, "Index.md"), { force: true });
+    symlinkSync(join(root, "LICENSE"), join(dir, "Index.md"));
+    expect(() => packRelease({ root, ptyQuelle: PTY })).toThrow(/Index.md/);
+    expect(existsSync(join(root, "dist"))).toBe(false);
   });
 });

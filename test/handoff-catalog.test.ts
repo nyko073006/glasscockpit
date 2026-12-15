@@ -4,11 +4,20 @@ import { catalog, type CatalogFile } from "../src/core/handoff-catalog";
 import { parse } from "yaml";
 
 describe("manueller Handoff-Katalog", () => {
+  it("blendet übernommene und nicht mehr offene Projekt-Handoffs aus", () => {
+    const file: CatalogFile = { project: "P", main: "/p", cwd: "/p", path: "/p/Handoff.md",
+      name: "Handoff.md", content: "# Alt", mtime: 0, source: "worktree" };
+    const closed = ["aufgenommen", "abgeschlossen", "verworfen", "gemergt", "eingespielt-macos-live-geprüft"]
+      .map(status => ({ ...file, content: "---\nstatus: " + status + "\n---\n# Zu" }));
+    expect(catalog([...closed, { ...file, content: "> Uebernommen von Codex am 12.12.2026\n# Alt" },
+      { ...file, content: "---\nstatus: offen\n---\n> Übernommen von Claude am 12.12.2026\n# Alt" }], parse)).toHaveLength(0);
+  });
+
   it("sortiert nach Fachdaten und gruppiert nur identische Projektfassungen", () => {
-    const file: CatalogFile = { project: "P", main: "/p", cwd: "/p", path: "/p/handoffs/HANDOFF-2026-12-10-abend-51.md", name: "HANDOFF-2026-12-10-abend-51.md", content: "---\nstatus: eingespielt-macos-live-geprüft\nerstellt: 2026-12-10\nsource: codex\n---\n# Abend 51", mtime: 0, source: "worktree" };
+    const file: CatalogFile = { project: "P", main: "/p", cwd: "/p", path: "/p/handoffs/HANDOFF-2026-12-10-abend-51.md", name: "HANDOFF-2026-12-10-abend-51.md", content: "---\nstatus: offen\nerstellt: 2026-12-10\nsource: codex\n---\n# Abend 51", mtime: 0, source: "worktree" };
     const prior = { ...file, name: "HANDOFF-2026-12-09-abend-49.md", content: "# Abend 49", mtime: Date.now() };
     const rows = catalog([prior, file, { ...file, cwd: "/w", path: "/w/handoffs/" + file.name }, { ...file, content: "# Variante" }, { ...file, content: "---\nstatus: abgeschlossen\n---\n# Zu" }], parse);
-    expect(rows.map(r => [r.title, r.origins.length])).toEqual([["Abend 51", 2], ["Variante", 1], ["Zu", 1], ["Abend 49", 1]]);
+    expect(rows.map(r => [r.title, r.origins.length])).toEqual([["Abend 51", 2], ["Variante", 1], ["Abend 49", 1]]);
   });
 });
 

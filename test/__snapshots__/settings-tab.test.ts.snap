@@ -123,6 +123,21 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
     "control": "extra",
   },
   {
+    "name": "Weitere Projektordner",
+  },
+  {
+    "desc": "Ordner außerhalb des Projektordners, die in „Neue Sitzung“, Repo-Ampel und Tageszählung erscheinen. Absolute Pfade, durch Semikolon getrennt, ~ steht für dein Home-Verzeichnis. Leer = keine.",
+  },
+  {
+    "control": "text",
+  },
+  {
+    "value": "",
+  },
+  {
+    "control": "extra",
+  },
+  {
     "name": "Höchstzahl laufender Sitzungen",
   },
   {

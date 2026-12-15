@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pausenlotse · Zeit für dich</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #f7f4e9; color: #173c36; font: 1.1rem/1.5 system-ui, sans-serif }
+  main { max-width: 39rem; margin: auto; padding: 8vh 1.2rem 3rem }
+  header { display: flex; align-items: center; gap: .75rem; font-weight: 750 }
+  h1, h2 { font-family: Georgia, serif; font-weight: 400; line-height: 1.08; text-wrap: balance }
+  h1 { font-size: clamp(2.4rem, 8vw, 4.5rem); margin: 3rem 0 2rem; letter-spacing: -.04em }
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0 }
+  legend, input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%) }
+  label { display: inline-block; padding: .65rem 1rem; border: 1px solid; border-radius: 2rem; margin: 0 .25rem .6rem 0; cursor: pointer }
+  input:checked + label { background: #173c36; color: white; border-color: #173c36 }
+  input:focus-visible + label { outline: 3px solid #af441a; outline-offset: 3px }
+  section { display: none; margin-top: 1rem; padding: clamp(1.25rem, 5vw, 2.4rem); border-radius: 1.4rem; background: #f7c77f }
+  h2 { margin: 0; font-size: 2rem }
+  p { margin: 1rem 0 0 }
+  #kurz:checked ~ div .kurz, #mittel:checked ~ div .mittel { display: block }
+  .mittel { background: #cde2cf }
+</style>
+<main>
+  <header>
+    <svg aria-hidden="true" width="50" height="40" viewBox="0 0 50 40">
+      <circle cx="25" cy="18" r="15" fill="#ed9849"/>
+      <path d="M0 26 Q6 21 13 26 T26 26 T39 26 T52 26 M0 34 Q6 29 13 34 T26 34 T39 34 T52 34" stroke="currentColor" stroke-width="3" fill="none"/>
+    </svg>
+    Pausenlotse
+  </header>
+  <h1>Wie viel Zeit hast du?</h1>
+  <fieldset>
+    <legend>Dauer deiner Pause</legend>
+    <input id="kurz" type="radio" name="dauer" checked><label for="kurz">1 Minute</label>
+    <input id="mittel" type="radio" name="dauer"><label for="mittel">3 Minuten</label>
+    <div aria-live="polite">
+      <section class="kurz">
+        <h2>Finde drei Farben</h2>
+        <p>Schau dich im Raum um. Entdeckst du etwas in Sonnengelb, Waldgrün und Himmelblau?</p>
+      </section>
+      <section class="mittel">
+        <h2>Zeit für eine kleine Skizze</h2>
+        <p>Nimm einen Stift und zeichne einen Gegenstand in deiner Nähe, ohne den Stift abzusetzen. Wie sieht er auf dem Kopf aus?</p>
+      </section>
+    </div>
+  </fieldset>
+</main>
+</html>

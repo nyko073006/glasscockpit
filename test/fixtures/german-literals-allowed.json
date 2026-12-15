@@ -39,7 +39,9 @@
     "Cockpit: Abonnent der Repo-Ampel gescheitert: ${…}": "Diagnose der Repo-Abfrage im Entwicklerprotokoll."
   },
   "src/core/thresholds-sync.ts": {
-    "Cockpit: thresholds.json nicht geschrieben: ${…}": "Schreibfehler für das Entwicklerprotokoll."
+    "Cockpit: thresholds.json nicht geschrieben: ${…}": "Schreibfehler für das Entwicklerprotokoll.",
+    "nicht lesbar: ${…}": "Lesefehler für das Entwicklerprotokoll.",
+    "kein JSON-Objekt, bleibt unverändert": "Diagnose einer kaputten thresholds.json im Entwicklerprotokoll."
   },
   "src/core/usage.ts": {
     "Cockpit: tokens-today.json nicht geschrieben: ${…}": "Diagnose des Zählers im Entwicklerprotokoll.",

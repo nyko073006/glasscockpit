@@ -44,3 +44,19 @@ export function thresholdsFileText(s: ThresholdSettings): string {
     clearable_min_context_pct: s.clearableMinContextPct, clearable_min_prompts: s.clearableMinPrompts,
   }) + "\n";
 }
+
+/**
+ * Die Datei teilen sich mehrere Schreiber (fokus-setzen.py, Hooks mit handoff_prefix, budget_*). Deshalb ersetzt das
+ * Plugin nur seine vier Schlüssel und lässt alles andere stehen. `existing` ist der bisherige Dateiinhalt.
+ * Ergebnis null: Inhalt ist kein JSON-Objekt; dann nicht überschreiben, damit fremde Werte nicht verloren gehen.
+ */
+export function mergeThresholdsFileText(existing: string, s: ThresholdSettings): string | null {
+  let alt: unknown;
+  try {
+    alt = JSON.parse(existing);
+  } catch {
+    return null;
+  }
+  if (alt === null || typeof alt !== "object" || Array.isArray(alt)) return null;
+  return JSON.stringify({ ...(alt as Record<string, unknown>), ...JSON.parse(thresholdsFileText(s)) }, null, 2) + "\n";
+}

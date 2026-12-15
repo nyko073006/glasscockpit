@@ -41,6 +41,19 @@ Windows wird neben macOS unterstützt, mit diesen Unterschieden.
 
 ## Installation
 
+### Mit einem neuen Vault starten
+
+[Starter-Vault herunterladen (ZIP)](https://github.com/nyko073006/glasscockpit/releases/latest/download/glasscockpit-starter-vault.zip) · Deutsch · Obsidian Desktop ab 1.13 auf macOS oder Windows
+
+1. Entpacke das ZIP an einen neuen Ort. Lass deinen bisherigen Vault unverändert.
+2. Wähle in Obsidian „Ordner als Vault öffnen“ und den Ordner **Glasscockpit Starter**, in dem die Datei `Index.md` liegt. Öffne „Index“, falls die Startseite nicht angezeigt wird.
+3. Das Paket enthält Glasscockpit mit den Terminal-Bibliotheken. Erlaube Community-Plugins nur, wenn du der Quelle vertraust. Prüfe bei Bedarf unter Einstellungen → Community-Plugins, ob Glasscockpit aktiviert ist.
+4. Öffne „TASKS“ und setze deinen ersten Haken. Mit ⌘ P oder Strg P → „Glasscockpit: Dashboard öffnen“ öffnest du das Cockpit. Klicke auf „Heute“ und klappe „Erledigt“ auf.
+
+Die Beispielseite Pausenlotse funktioniert offline. Aufgaben, Tagesnotizen, Projektübersicht, Fehlerlog, Übergaben und eine allgemeine `CLAUDE.md` sind dabei. Erst für KI-Sitzungen brauchst du ein eingerichtetes Programm. Die automatische Übergabe ist aus. Das Plugin kann vorhandene lokale Claude-Daten auswerten und schreibt Schwellenwerte ins Benutzerprofil. Details stehen unter [Offenlegung](#offenlegung). Für Updates aktualisierst du nur das Plugin. Entpacke den Starter nie über deine eigenen Notizen.
+
+### Glasscockpit in einem bestehenden Vault installieren
+
 **Weg A: ohne ZIP (Community-Plugins oder BRAT).**
 
 1. Plugin aus der Community-Plugin-Liste in Obsidian installieren oder mit BRAT (Repository `nyko073006/glasscockpit`). Beide holen nur `main.js`, `manifest.json` und `styles.css`.
@@ -49,7 +62,7 @@ Windows wird neben macOS unterstützt, mit diesen Unterschieden.
 
 **Weg B: das komplette ZIP.**
 
-1. ZIP aus dem GitHub-Release laden: [https://github.com/nyko073006/glasscockpit/releases/latest](https://github.com/nyko073006/glasscockpit/releases/latest)
+1. Plugin-ZIP mit Versionsnummer (`glasscockpit-<version>.zip`) aus dem GitHub-Release laden: [https://github.com/nyko073006/glasscockpit/releases/latest](https://github.com/nyko073006/glasscockpit/releases/latest)
 2. Entpacken. Es entsteht ein Ordner `glasscockpit` mit `main.js`, `manifest.json`, `styles.css` und `native/`.
 3. Den Ordner nach `<dein Vault>/.obsidian/plugins/` legen.
 4. In Obsidian unter Einstellungen, Community-Plugins, Glasscockpit aktivieren.
@@ -61,6 +74,43 @@ In `native/` liegt die Terminal-Bibliothek `node-pty` als kompilierte Binärdate
 ## Erste Schritte
 
 In der Befehlspalette „Neue Sitzung“ aufrufen und Programm sowie Arbeitsordner wählen. „Dashboard öffnen“ zeigt das Cockpit.
+
+### Empfohlene Vault-Struktur (optional)
+
+Liegt dein Repo unter `~/Code/MeineApp`, trage unter Einstellungen → Glasscockpit bei „Projektordner“ den übergeordneten Ordner `~/Code` ein. Wähle dann „Neue Sitzung“ → „Claude Code“ → „MeineApp“. Deine `CLAUDE.md` und dein Ordner `memory/` können im Repo bleiben.
+
+Für den Start reicht ein leerer Vault. Wenn du Aufgaben und Übergaben für mehrere Projekte sammeln möchtest, kannst du ihn so aufbauen.
+
+```text
+Vault/
+├── CLAUDE.md
+├── Index.md
+├── TASKS.md
+├── 00 Kontext/
+├── 01 Inbox/
+├── 02 Projekte/
+│   └── MeineApp/
+│       ├── MeineApp - PMO HUB.md
+│       ├── Fehlerlog.md
+│       └── Handoffs/
+├── 03 Bereiche/
+├── 04 Ressourcen/
+├── 05 Daily Notes/
+├── 06 Archiv/
+└── 07 Anhaenge/
+```
+
+**Aufgaben.** Lege im Vault `TASKS.md` mit Markdown-Checkboxen wie `- [ ] Login testen` an und trage `TASKS.md` unter „Aufgabenliste“ ein. Glasscockpit importiert keine Aufgaben aus deinen Repos.
+
+**Übergaben.** Trage unter „Projekt-Ordner (Vault)“ den Wert `02 Projekte` ein und unter „Handoff-Unterordner“ den Wert `Handoffs`. Wie du eine Sitzung fortsetzt, steht unter [Handoffs](#handoffs).
+
+**Projekt verknüpfen.** Damit die nächste Sitzung im richtigen Repo startet, setze diesen Block ganz an den Anfang von `MeineApp - PMO HUB.md` und passe den Pfad an.
+
+```yaml
+---
+repo: ~/Code/MeineApp
+---
+```
 
 ### Sprache und Programme
 

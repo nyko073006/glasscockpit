@@ -566,7 +566,8 @@ describe("Einstellungsseite (Abend 34)", () => {
         const sitzungen = (tab.getSettingDefinitions() as Item[]).find((d) => d.heading === "Sitzungen")!;
         const names = (sitzungen.items ?? []).map((i) => i.name);
         expect(names[names.indexOf("Reihenfolge in „Neue Sitzung“") + 1], plattform).toBe(NAME);
-        if (plattform === "win32") expect(names[names.indexOf(NAME) + 1]).toBe("Shell unter Windows");
+        if (plattform === "win32") expect(names[names.indexOf(NAME) + 2]).toBe("Shell unter Windows");
+        expect(names[names.indexOf(NAME) + 1]).toBe("Weitere Projektordner");
         const row = rowsOf(record(tab))[NAME]!;
         expect(row).toContainEqual({ desc: DESC });
         expect(row).toContainEqual({ control: "text" });

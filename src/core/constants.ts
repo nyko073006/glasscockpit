@@ -168,6 +168,8 @@ export const NEW_SESSION_ORDERS = ["recent", "alpha"] as const;
 // Unterordnern des Projektordners, mit Komma getrennt, ohne Rücksicht auf Groß- und Kleinschreibung; leer = alle zeigen.
 // Vorgabe: der Sammelordner der Worktrees (`~/Developer/worktrees`), der kein Projekt ist.
 export const DEFAULT_HIDDEN_PROJECT_DIRS = "worktrees";
+// Weitere Projektordner: absolute Pfade außerhalb des Projektordners, mit Semikolon getrennt, ~ = Home; leer = nichts zusätzlich.
+export const DEFAULT_EXTRA_PROJECT_DIRS = "";
 
 // Telegram (Abend 11). Nach außen gehende Nachrichten nur nach ausdrücklichem Einschalten.
 export const DEFAULT_TELEGRAM_ON_DONE = false;

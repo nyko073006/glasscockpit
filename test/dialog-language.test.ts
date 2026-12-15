@@ -9,6 +9,9 @@ import { EffortModal } from "../src/host/effort-modal";
 import { RenameModal } from "../src/host/rename-modal";
 import { installObsidianDom } from "./helpers/obsidian-dom";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { texts } from "../src/core/i18n";
 import { buildDiffView } from "../src/core/diff-view-model";
 import { bannerText } from "../src/core/attention";
@@ -168,7 +171,7 @@ it("zeigt Codex-Handoffs vor Ordnern und übergibt den nach Nummer oder Titel ge
     main: "/p", cwd: "/p", project: "Projekt", source: "worktree", mtime: 0, content: "# Auslieferung" };
   const old = { ...file, name: "HANDOFF-2026-12-09-Abend-49.md", path: "/p/handoffs/HANDOFF-2026-12-09-Abend-49.md", content: "# Farbwahl" };
   const deps = { programName: "codex", vaultPath: () => "/vault", projectsRoot: () => "",
-    hiddenDirs: () => "", lastUsed: () => undefined, choose: vi.fn(), dismiss: async () => false };
+    hiddenDirs: () => "", extraDirs: () => "", lastUsed: () => undefined, choose: vi.fn(), dismiss: async () => false };
   const modal = new NewSessionModal({} as App, { ...deps, handoffs: catalogChoices([old, file], parse) });
   expect(modal.getSuggestions("")[0].item.catalog?.title).toBe("Auslieferung");
   for (const query of ["49", "Farbwahl"]) {
@@ -178,4 +181,51 @@ it("zeigt Codex-Handoffs vor Ordnern und übergibt den nach Nummer oder Titel ge
   }
   const empty = new NewSessionModal({} as App, { ...deps, handoffs: [] });
   expect(empty.getSuggestions("")[0].item.cwd).toBe("/vault");
+});
+
+it("zeigt höchstens zehn Codex-Handoffs und durchsucht auch ältere Einträge", async () => {
+  const old: CatalogFile = { name: "HANDOFF-2026-12-09.md", path: "/p/handoffs/HANDOFF-2026-12-09.md",
+    main: "/p", cwd: "/p", project: "Projekt", source: "worktree", mtime: 0, content: "# Farbwahl" };
+  const deps = { programName: "codex", vaultPath: () => "/vault", projectsRoot: () => "",
+    hiddenDirs: () => "", extraDirs: () => "", lastUsed: () => undefined, choose: vi.fn(), dismiss: async () => false };
+  const newer = Array.from({ length: 11 }, (_, i) => ({ ...old,
+    name: "HANDOFF-2026-12-" + (11 + i) + ".md", content: "# Planung " + i }));
+  const many = new NewSessionModal({} as App, { ...deps, handoffs: catalogChoices([old, ...newer], parse) });
+  await many.onOpen();
+  const results = many.getSuggestions("");
+  expect(results.filter(m => m.item.catalog)).toHaveLength(10);
+  expect(results[0].item.catalog?.day).toBe("2026-12-21");
+  expect(results[10].item.cwd).toBe("/vault");
+  expect(many.getSuggestions("Farbwahl")[0].item.catalog?.title).toBe("Farbwahl");
+  expect(many.getSuggestions("Planung")).toHaveLength(10);
+  many.inputEl.value = "Planung";
+  many.inputEl.dispatchEvent(new win.Event("input") as unknown as Event);
+  expect(many.resultContainerEl.children).toHaveLength(10);
+  many.onClose();
+});
+
+it("weitere Projektordner: nur der vorhandene Ordner erscheint, der fehlende wird still übersprungen", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "cockpit-extra-"));
+  try {
+    mkdirSync(join(tmp, "da"));
+    const modal = new NewSessionModal({} as App, { programName: undefined, vaultPath: () => "/vault", projectsRoot: () => "",
+      hiddenDirs: () => "", extraDirs: () => `${join(tmp, "da")}; ${join(tmp, "fehlt")}`, lastUsed: () => undefined, choose: vi.fn(), dismiss: async () => false, handoffs: [] });
+    const cwds = (modal.getItems() as { cwd: string }[]).map((c) => c.cwd);
+    expect(cwds).toContain(join(tmp, "da"));
+    expect(cwds).not.toContain(join(tmp, "fehlt"));
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+it("weitere Projektordner: die Einstellung wird bei jedem getItems frisch gelesen", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "cockpit-extra-"));
+  try {
+    mkdirSync(join(tmp, "da"));
+    let setting = "";
+    const modal = new NewSessionModal({} as App, { programName: undefined, vaultPath: () => "/vault", projectsRoot: () => "",
+      hiddenDirs: () => "", extraDirs: () => setting, lastUsed: () => undefined, choose: vi.fn(), dismiss: async () => false, handoffs: [] });
+    const cwds = () => (modal.getItems() as { cwd: string }[]).map((c) => c.cwd);
+    expect(cwds()).not.toContain(join(tmp, "da"));
+    setting = join(tmp, "da");
+    expect(cwds()).toContain(join(tmp, "da"));
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

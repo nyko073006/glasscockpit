@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { fieldValues } from "../src/core/cockpit-panels";
+import { texts } from "../src/core/i18n";
 import { composeFeed, ownSessionFiles, sessionFilesToDelete, soundOn, telegramOn, toggledSound, toggledTelegram, tokensToday, type FeedParts } from "../src/core/feed-compose";
 import type { SessionFile } from "../src/core/session-file";
 import { SessionStore } from "../src/core/session-store";
@@ -11,7 +13,7 @@ const file = (id: string, extra: Partial<SessionFile> = {}): SessionFile => ({ s
 
 const basis = (over: Partial<FeedParts> = {}): FeedParts => ({
   handoffs: [], handoffCheck: null, sessions: [], active: null, sessionFiles: new Map(), tokens: null, focus: [], vault: null, repos: null, day: null,
-  radarLamps: new Map(), settings: { radars: [], projectsRoot: "~/p", briefingsDir: "B", inboxDir: "I", indexFile: "x.md", dailyDir: "D", nextEffort: "aus", telegramOnDone: false, telegramOnQuestion: false, alertSound: false, alertBanner: false },
+  radarLamps: new Map(), home: "/h", platform: "darwin", settings: { radars: [], projectsRoot: "~/p", extraProjectDirs: "", briefingsDir: "B", inboxDir: "I", indexFile: "x.md", dailyDir: "D", nextEffort: "aus", telegramOnDone: false, telegramOnQuestion: false, alertSound: false, alertBanner: false },
   ...over,
 });
 
@@ -26,7 +28,7 @@ describe("composeFeed", () => {
   it("reicht die Teile unverändert durch und leitet Effort und Telegram aus den Einstellungen ab", () => {
     const feed = composeFeed(basis({
       focus: ["a", "b"], tokens: { tokens: 5, asOf: 9 }, repos: [{ name: "x", status: null }],
-      radarLamps: new Map([["~/a", "green"], ["~/b", "red"]]), settings: { radars: [{ name: "Eins", stateFile: "~/a" }, { name: "Zwei", stateFile: "~/b" }], projectsRoot: "~/p", briefingsDir: "B", inboxDir: "I", indexFile: "x.md", dailyDir: "D", nextEffort: "high", telegramOnDone: true, telegramOnQuestion: false, alertSound: false, alertBanner: true },
+      radarLamps: new Map([["~/a", "green"], ["~/b", "red"]]), settings: { radars: [{ name: "Eins", stateFile: "~/a" }, { name: "Zwei", stateFile: "~/b" }], projectsRoot: "~/p", extraProjectDirs: "", briefingsDir: "B", inboxDir: "I", indexFile: "x.md", dailyDir: "D", nextEffort: "high", telegramOnDone: true, telegramOnQuestion: false, alertSound: false, alertBanner: true },
     }));
     expect(feed.focus).toEqual(["a", "b"]);
     expect(feed.tokensToday).toEqual({ tokens: 5, asOf: 9 });
@@ -162,4 +164,25 @@ describe("Kippschalter über den Store (Abend 29): wie toggleTelegram und toggle
     store.updateSettings({ alertSound: snd, alertBanner: snd });
     expect(seen).toEqual([[true, true, false, false], [true, true, true, true]]);
   });
+});
+
+describe("unset.projects mit weiteren Projektordnern", () => {
+  const mit = (projectsRoot: string, extraProjectDirs: string) =>
+    composeFeed(basis({ settings: { ...basis().settings, projectsRoot, extraProjectDirs } })).unset.projects;
+  it("nur verworfene Einträge (., foo, C:x) gelten als nicht eingerichtet", () => {
+    expect(mit("", ".; foo")).toBe(true);
+    expect(composeFeed(basis({ platform: "win32", home: "C:\\h", settings: { ...basis().settings, projectsRoot: "", extraProjectDirs: "C:x" } })).unset.projects).toBe(true);
+  });
+  it("bis fieldValues: Extra-Ordner zeigt Zahlen, verworfene Einträge zeigen „aus“", () => {
+    const t = texts("de");
+    const werte = (extra: string) => {
+      const f = composeFeed(basis({ repos: [{ name: "x", status: { branch: "main", dirty: 0, ahead: 0, behind: 0, upstream: true } as never }], settings: { ...basis().settings, projectsRoot: "", extraProjectDirs: extra } }));
+      return fieldValues(f, { contextWarn: 1, contextHandoff: 2, tokensDayMedian: 1, tokensDayP90: 2, lintAfterDays: 7, lintCommand: "/l" }, Date.now()).repos.big;
+    };
+    expect(werte(".")).toBe(t["dashboard.unsetShort"]);
+    expect(werte("/ok/x")).not.toBe(t["dashboard.unsetShort"]);
+  });
+  it("beide leer: nicht eingerichtet", () => expect(mit("", " ; ")).toBe(true));
+  it("projectsRoot leer, aber ein Extra-Ordner: eingerichtet", () => expect(mit("", "/a/b")).toBe(false));
+  it("nur projectsRoot: eingerichtet", () => expect(mit("~/p", "")).toBe(false));
 });

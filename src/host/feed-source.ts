@@ -80,6 +80,8 @@ export class CockpitFeedSource {
       repos: d.repos(),
       day: d.day(),
       radarLamps: this.radarLamps,
+      home: d.home ?? "",
+      platform: d.platform,
       settings: d.settings(),
     });
   }

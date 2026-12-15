@@ -1,7 +1,7 @@
 import { programChoices, splitCommandLine } from "../src/core/programs";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_HIDDEN_PROJECT_DIRS } from "../src/core/constants";
-import { claudeProjectDirName, handoffChoices, loadProjectDirs, parseHiddenDirs, sessionChoices, vaultFirst, type SessionChoice } from "../src/core/new-session";
+import { claudeProjectDirName, dirKey, normalizeDir, handoffChoices, parseExtraDirs, loadProjectDirs, parseHiddenDirs, sessionChoices, vaultFirst, type SessionChoice } from "../src/core/new-session";
 
 it("Vault, Home, dann Projektordner sortiert ohne versteckte", () => {
   expect(sessionChoices("/v", "/h", "/h/Documents/Projects", ["zeta", ".git", "Ärger", "alpha"])).toEqual([
@@ -228,5 +228,96 @@ describe("Programmwahl", () => {
 
   it.each(["", '"" --flag', "demo 'offen", "demo\nweiter"])("verwirft ungültige Zeilen %j", (line) => {
     expect(splitCommandLine(line)).toBeNull();
+  });
+});
+
+describe("parseExtraDirs: Einstellung „Weitere Projektordner“", () => {
+  it("leer ergibt nichts", () => {
+    expect(parseExtraDirs("", "/h")).toEqual([]);
+    expect(parseExtraDirs(" ; ;", "/h")).toEqual([]);
+  });
+  it("trennt an Semikolon, trimmt, löst ~ auf, kappt Schrägstrich am Ende, entfernt Duplikate", () => {
+    expect(parseExtraDirs(" /a/b/ ; ~/x ;; /a/b ; ~", "/h")).toEqual(["/a/b", "/h/x", "/h"]);
+  });
+});
+
+describe("sessionChoices mit weiteren Projektordnern", () => {
+  const rest = (l: SessionChoice[]) => l.slice(2);
+  it("ein Extra-Ordner erscheint wie ein Projektordner und wird mit einsortiert", () => {
+    const l = sessionChoices("/v", "/h", "/p", ["alpha", "zeta"], undefined, [], "darwin", ["/o/gruppe/mitte"]);
+    expect(rest(l)).toEqual([
+      { label: "claude in alpha", cwd: "/p/alpha", baseName: "alpha" },
+      { label: "claude in mitte", cwd: "/o/gruppe/mitte", baseName: "mitte" },
+      { label: "claude in zeta", cwd: "/p/zeta", baseName: "zeta" },
+    ]);
+  });
+  it("kein Doppel, wenn der Pfad schon Unterordner von projectsRoot ist", () => {
+    const l = sessionChoices("/v", "/h", "/p", ["alpha"], undefined, [], "darwin", ["/p/alpha"]);
+    expect(rest(l)).toEqual([{ label: "claude in alpha", cwd: "/p/alpha", baseName: "alpha" }]);
+  });
+  it("ausgeblendete Namen gelten nicht für ausdrücklich eingetragene Ordner", () => {
+    const l = sessionChoices("/v", "/h", "/p", ["worktrees"], undefined, ["worktrees"], "darwin", ["/o/worktrees"]);
+    expect(rest(l)).toEqual([{ label: "claude in worktrees", cwd: "/o/worktrees", baseName: "worktrees" }]);
+  });
+  it("nimmt an der Sortierung nach zuletzt benutzt teil", () => {
+    const l = sessionChoices("/v", "/h", "/p", ["alpha"], (c) => (c === "/o/x" ? 5 : 1), [], "darwin", ["/o/x"]);
+    expect(rest(l).map((c) => c.cwd)).toEqual(["/o/x", "/p/alpha"]);
+  });
+});
+
+describe("Extras: Normalisierung, Wurzeln, relative Eingaben, Windows", () => {
+  it("Wurzel bleibt: / und C:\\ werden nicht leer bzw. laufwerksrelativ", () => {
+    expect(parseExtraDirs("/", "/h")).toEqual(["/"]);
+    expect(parseExtraDirs("C:\\", "C:\\h", "win32")).toEqual(["C:\\"]);
+  });
+  it("relative Eingaben fallen weg", () => {
+    expect(parseExtraDirs(".; foo ;../x; /ok", "/h")).toEqual(["/ok"]);
+    expect(parseExtraDirs("C:x; \\x; D:\\ok", "C:\\h", "win32")).toEqual(["D:\\ok"]);
+  });
+  it("darwin: ./-Segmente und Doppel-Schrägstriche zählen als derselbe Ordner", () => {
+    expect(parseExtraDirs("/a/./b/; /a//b", "/h")).toEqual(["/a/b"]);
+    expect(dirKey("darwin", "/h/p/./A/")).toBe(dirKey("darwin", "/h/p/A"));
+    expect(dirKey("darwin", "/h/p/a")).not.toBe(dirKey("darwin", "/h/p/A"));
+  });
+  it("win32: / gleich \\, Groß-/Kleinschreibung egal, Laufwerk", () => {
+    expect(parseExtraDirs("C:/H/p/A; c:\\h\\P\\a\\", "C:\\h", "win32")).toEqual(["C:\\H\\p\\A"]);
+    expect(dirKey("win32", "C:\\H\\p\\A")).toBe(dirKey("win32", "c:/h/p/a/"));
+  });
+  it("win32: kein Doppel zum Projektordner trotz anderer Schreibweise; Name aus dem letzten Segment", () => {
+    const l = sessionChoices("C:\\v", "C:\\h", "C:\\H\\p", ["A"], undefined, [], "win32", ["c:\\h\\p\\a", "D:\\x\\Neu"]);
+    expect(l.slice(2).map((c) => [c.baseName, c.cwd])).toEqual([["A", "C:\\H\\p\\A"], ["Neu", "D:\\x\\Neu"]]);
+  });
+  it("darwin: /h/p/A und /h/p/./A ergeben einen Eintrag", () => {
+    const l = sessionChoices("/v", "/h", "/h/p", ["A"], undefined, [], "darwin", ["/h/p/A", "/h/p/./A"]);
+    expect(l.slice(2)).toHaveLength(1);
+  });
+  it("Extras, die Vault oder Home sind, erscheinen nicht noch einmal", () => {
+    const l = sessionChoices("/v", "/h", "/p", [], undefined, [], "darwin", ["/v", "/h/", "/n"]);
+    expect(l.map((c) => c.cwd)).toEqual(["/v", "/h", "/n"]);
+  });
+});
+
+describe("Extras: ..-Segmente", () => {
+  it("Pfade mit .. fallen ganz weg (kein Überspringen eines fehlenden Zwischenordners)", () => {
+    expect(parseExtraDirs("/a/nichtda/../src; /ok", "/h")).toEqual(["/ok"]);
+    expect(parseExtraDirs("C:\\a\\..\\b", "C:\\h", "win32")).toEqual([]);
+  });
+  it("normalizeDir zieht .. nicht zusammen", () => {
+    expect(normalizeDir("darwin", "/a/b/../c/")).toBe("/a/b/../c");
+  });
+  it("..-Prüfung auf dem Rohtext vor ~-Auflösung (win32 zieht sonst vorher zusammen)", () => {
+    expect(parseExtraDirs("~\\nichtda\\..\\src; ~/x/../y; D:\\ok", "C:\\h", "win32")).toEqual(["D:\\ok"]);
+    expect(parseExtraDirs("~/a/../b; /ok", "/h")).toEqual(["/ok"]);
+  });
+  it("dirKey zieht .. nur für den Vergleich zusammen; projectsRoot /h/test/.. mit src und Extra /h/src ergibt einen Eintrag", () => {
+    expect(dirKey("darwin", "/h/test/../src")).toBe(dirKey("darwin", "/h/src"));
+    expect(dirKey("win32", "C:\\h\\test\\..\\src")).toBe(dirKey("win32", "c:\\h\\src"));
+    expect(normalizeDir("darwin", "/h/test/../src")).toBe("/h/test/../src");
+    const l = sessionChoices("/v", "/home", "/h/test/..", ["src"], undefined, [], "darwin", ["/h/src"]);
+    expect(l.slice(2).map((c) => c.cwd)).toEqual(["/h/test/../src"]);
+  });
+  it("sessionChoices bietet /a/nichtda/../src nicht an, wenn es durch den Parser lief", () => {
+    const extra = parseExtraDirs("/a/nichtda/../src", "/h");
+    expect(sessionChoices("/v", "/h", "/p", [], undefined, [], "darwin", extra).map((c) => c.cwd)).toEqual(["/v", "/h"]);
   });
 });

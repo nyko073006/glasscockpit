@@ -204,6 +204,7 @@ describe.skipIf(ON_WINDOWS)("Abend 26 (4): echtes Entpacken mit ditto", () => {
   function echtesZip(): string {
     const wurzel = temp("wurzel");
     mkdirSync(join(wurzel, "build"));
+    cpSync(join(ROOT, "starter"), join(wurzel, "starter"), { recursive: true });
     for (const [n, i] of [["build/main.js", "//"], ["build/styles.css", "/**/"], ["LICENSE", "MIT"], ["THIRD-PARTY-NOTICES.md", "#"]]) writeFileSync(join(wurzel, n), i);
     writeFileSync(join(wurzel, "manifest.json"), JSON.stringify({ id: "glasscockpit", version: "9.9.9" }));
     writeFileSync(join(wurzel, "package.json"), JSON.stringify({ version: "9.9.9" }));

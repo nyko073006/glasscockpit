@@ -14,6 +14,8 @@ const baseline = lade("test/fixtures/german-literals-baseline.json") as Record<s
 const allowed = lade("test/fixtures/german-literals-allowed.json") as Record<string, Record<string, string>>;
 const alteTexte = new Set(lade("test/fixtures/de-texts-0.4.2.json") as string[]);
 const NEU_WERTE_IN_05: Record<string, string> = {
+  "settings.extraProjectDirs.name": "Weitere Projektordner",
+  "settings.extraProjectDirs.desc": "Ordner außerhalb des Projektordners, die in „Neue Sitzung“, Repo-Ampel und Tageszählung erscheinen. Absolute Pfade, durch Semikolon getrennt, ~ steht für dein Home-Verzeichnis. Leer = keine.",
   "settings.cloudRetryWaitSec.name": "Nach Pull-Fehler ausgelagerte Cloud-Dateien nachladen (Sekunden Wartezeit)",
   "settings.cloudRetryWaitSec.desc": "Nur macOS. Scheitert der Pull, lädt das Cockpit ausgelagerte iCloud-Dateien im Briefing-Ordner nach und pullt einmal neu. Bei voller Platte nennt die Meldung die Ursache. 0 = aus.",
   "dashboard.pull.locale": "de-DE",

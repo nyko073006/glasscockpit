@@ -11,7 +11,7 @@ import {
   DEFAULT_USAGE_POLL_SEC, DEFAULT_WRITE_TOKENS_FILE, DEFAULT_RESEARCH_SEARCHES, DEFAULT_RESEARCH_MAX_AGE_MIN, DEFAULT_IDE_BRIDGE, DEFAULT_IDE_DIFF, DEFAULT_FILE_LINKS, DEFAULT_FILE_LINKS_CLAUDE_DIRS, DEFAULT_FILE_LINKS_SPACES, DEFAULT_CLEAR_LINK, DEFAULT_CHECK_BEFORE_CLEAR, DEFAULT_WEB_LINKS, DEFAULT_FILE_VIEWER_MAX_MB, DEFAULT_FILE_VIEWER_WIDTH_PCT, DEFAULT_FILE_VIEWER_HEIGHT_PCT, DEFAULT_FILE_VIEWER_FONT_SIZE, DEFAULT_FILE_VIEWER_AUTOCOMPLETE, DEFAULT_FILE_VIEWER_MARKDOWN, DEFAULT_FILE_VIEWER_IMAGES, DEFAULT_FILE_VIEWER_IMAGE_MAX_MB, DEFAULT_FILE_VIEWER_MD_COMMANDS, DEFAULT_FIXED_PROMPT, DEFAULT_SKIP_PERMISSIONS, DEFAULT_CODEX_SKIP_PERMISSIONS, DEFAULT_SMOOTH_SCROLL, DEFAULT_SCROLL_SPEED, DEFAULT_SCROLL_MAX_PER_FRAME,
   DEFAULT_CLAUDE_EXCLUSION, DEFAULT_CLAUDE_EXCLUSION_SANDBOX,
   DEFAULT_TODAY_BRIEFING, DEFAULT_TASKS_ADD_HEADING, DEFAULT_REMINDERS_ENABLED, DEFAULT_REMINDERS_LISTS, DEFAULT_REMINDERS_OVERDUE, DEFAULT_REMINDERS_INTERVAL_MIN,
-  DASHBOARD_LAYOUTS, DEFAULT_DASHBOARD_LAYOUT, COCKPIT_CROPS, DEFAULT_COCKPIT_CROP, NEW_SESSION_ORDERS, DEFAULT_NEW_SESSION_ORDER, DEFAULT_HIDDEN_PROJECT_DIRS,
+  DASHBOARD_LAYOUTS, DEFAULT_DASHBOARD_LAYOUT, COCKPIT_CROPS, DEFAULT_COCKPIT_CROP, NEW_SESSION_ORDERS, DEFAULT_NEW_SESSION_ORDER, DEFAULT_HIDDEN_PROJECT_DIRS, DEFAULT_EXTRA_PROJECT_DIRS,
   DEFAULT_CONTEXT_WARN, DEFAULT_CONTEXT_HANDOFF, DEFAULT_CLEARABLE_MIN_CONTEXT_PCT, DEFAULT_CLEARABLE_MIN_PROMPTS, DEFAULT_TOKENS_DAY_MEDIAN, DEFAULT_TOKENS_DAY_P90, DEFAULT_FOCUS_HEADING, DEFAULT_INBOX_DIR,
   DEFAULT_HANDOFF_PROJECTS, DEFAULT_HANDOFF_HUB_ROOTS, DEFAULT_HANDOFF_ROOTS_ENABLED, DEFAULT_HANDOFF_PROJECT_ROOTS, DEFAULT_HANDOFF_FALLBACK_HUB, DEFAULT_HUBS_DIR, DEFAULT_HANDOFFS_DIR, DEFAULT_HUB_SUFFIX, DEFAULT_HANDOFF_PROMPT, DEFAULT_AUTO_HANDOFF, DEFAULT_AUTO_HANDOFF_CLOSE_MIN, DEFAULT_AUTO_HANDOFF_TEXT,
   DEFAULT_INDEX_FILE, DEFAULT_LINT_AFTER_DAYS, DEFAULT_DAILY_DIR, DEFAULT_NEXT_EFFORT, DEFAULT_LINT_COMMAND, RADAR_SLOTS, EFFORT_STEPS,
@@ -28,7 +28,7 @@ export interface RadarEntry { name: string; stateFile: string }
 
 export interface CockpitSettings {
   customCommands: CustomCommand[]; defaultProgram: string;
-  language: LanguageSetting; projectsRoot: string; newSessionOrder: NewSessionOrder; hiddenProjectDirs: string; maxSessions: number; reopenAfterDisable: boolean; notifyOnDone: boolean; notifyOnQuestion: boolean;
+  language: LanguageSetting; projectsRoot: string; newSessionOrder: NewSessionOrder; hiddenProjectDirs: string; extraProjectDirs: string; maxSessions: number; reopenAfterDisable: boolean; notifyOnDone: boolean; notifyOnQuestion: boolean;
   quietWhileAgents: boolean; quietMaxAgeMin: number; showOpenTasks: boolean;
   markTab: boolean; alertSound: boolean; alertBanner: boolean; soundFile: string; alertGapMs: number; bannerSeconds: number;
   briefingsDir: string; pullIntervalMin: number; cloudRetryWaitSec: number; continuePrompt: string;
@@ -62,6 +62,7 @@ export const DEFAULT_SETTINGS: CockpitSettings = {
   projectsRoot: DEFAULT_PROJECTS_ROOT,
   newSessionOrder: DEFAULT_NEW_SESSION_ORDER,
   hiddenProjectDirs: DEFAULT_HIDDEN_PROJECT_DIRS,
+  extraProjectDirs: DEFAULT_EXTRA_PROJECT_DIRS,
   maxSessions: DEFAULT_MAX_SESSIONS,
   reopenAfterDisable: DEFAULT_REOPEN_AFTER_DISABLE,
   notifyOnDone: DEFAULT_NOTIFY_ON_DONE,
@@ -391,11 +392,12 @@ const CHECKS: { [K in keyof CockpitSettings]: Check } = {
   handoffPrompt: (v) => (typeof v !== "string" || v.trim() === "" ? REASON.nonEmpty : v.trimStart().startsWith("-") ? REASON.noDash : null),
   windowsShell: text,
   hiddenProjectDirs: text,
+  extraProjectDirs: text,
 };
 
 const KEYS = Object.keys(CHECKS) as Array<keyof CockpitSettings>;
 
-const TEXT_KEYS: ReadonlyArray<keyof CockpitSettings> = ["defaultProgram", "projectsRoot", "soundFile", "briefingsDir", "tasksFile", "telegramEnvFile", "telegramChatId", "remindersLists", "handoffPrefix", "lintCommand", "hubsDir", "handoffsDir", "windowsShell", "hiddenProjectDirs", "handoffProjectRoots", "handoffFallbackHub"];
+const TEXT_KEYS: ReadonlyArray<keyof CockpitSettings> = ["defaultProgram", "projectsRoot", "soundFile", "briefingsDir", "tasksFile", "telegramEnvFile", "telegramChatId", "remindersLists", "handoffPrefix", "lintCommand", "hubsDir", "handoffsDir", "windowsShell", "hiddenProjectDirs", "extraProjectDirs", "handoffProjectRoots", "handoffFallbackHub"];
 
 /** Textwerte getrimmt, alles andere unverändert (nach bestandener Prüfung). */
 export function normalizeSetting<K extends keyof CockpitSettings>(key: K, value: CockpitSettings[K]): CockpitSettings[K] {
