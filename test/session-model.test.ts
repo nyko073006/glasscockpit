@@ -2,7 +2,7 @@ import { texts } from "../src/core/i18n";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../src/core/settings";
 import { TODAY_DONE_MAX } from "../src/core/constants";
-import { isClaudeLike, hasSignals, canResume, appearsInRadar, addSession, backupSuffix, claudeIdOf, setClaudeId, parseData, parseDataText, planAfterLoad, pruneUnused, reopenNotice, renameSession, uniqueName, limitReached, type SessionRecord } from "../src/core/session-model";
+import { isClaudeLike, hasSignals, canResume, appearsInRadar, addSession, backupSuffix, claudeIdOf, conversationId, sessionTabTitle, setClaudeId, parseData, parseDataText, planAfterLoad, pruneUnused, reopenNotice, renameSession, uniqueName, limitReached, type SessionRecord } from "../src/core/session-model";
 
 const rec = (id: string, name = "claude"): SessionRecord =>
   ({ id, name, kind: "claude", cwd: "/v", createdAt: "2026-10-04T18:00:00.000Z" });
@@ -28,7 +28,11 @@ describe("parseData", () => {
     expect(parseData({ schemaVersion: 1, sessions: {} }).reason?.(texts("de"))).toMatch(/keine Liste/);
   });
   it("gültig bleibt gleich", () => {
-    const data = { schemaVersion: 1, sessions: [rec("a"), { ...rec("b", "Briefing"), kind: "agent", agentName: "stefan" }], settings: DEFAULT_SETTINGS, recentSkills: ["lint", "council"], openAtUnload: [], dashboardAtUnload: null, briefingDone: null, remindersDone: null, tasksDone: null };
+    const data = { schemaVersion: 1, sessions: [
+      rec("a"), { ...rec("b", "Briefing"), kind: "agent", agentName: "stefan" },
+      { ...rec("c", "FCC"), kind: "fcc-proxy", claudeSessionId: "11111111-2222-4333-8444-555555555555" },
+      { ...rec("d", "FCC"), kind: "command", commandName: "FCC", commandLine: "mein-programm --test" },
+    ], settings: DEFAULT_SETTINGS, recentSkills: ["lint", "council"], openAtUnload: [], dashboardAtUnload: null, briefingDone: null, remindersDone: null, tasksDone: null };
     expect(parseData(data)).toEqual({ data, reason: null });
   });
   it("ungültige und doppelte Einträge fliegen, gültige bleiben", () => {
@@ -433,6 +437,37 @@ describe("Programmarten aus data.json", () => {
       { ...rec("b"), kind: "command", commandName: "Demo", commandLine: '"" --flag' },
     ] });
     expect(result.data.sessions).toEqual([]);
+  });
+});
+
+describe("Gesprächs-ID und Tab-Titel", () => {
+  const basis = rec("12345678-aaaa-4bbb-8ccc-0123456789ab", "Projekt");
+  const uuid = "00335600-1111-2222-3333-0123456789ab";
+
+  it("verwendet für Codex ausschließlich die gemeldete UUID und behält den Präfix", () => {
+    const codex: SessionRecord = { ...basis, kind: "codex" };
+    expect(conversationId(codex)).toBeNull();
+    expect(conversationId({ ...codex, codexSessionId: "kaputt", claudeSessionId: uuid })).toBeNull();
+    expect(conversationId({ ...codex, codexSessionId: uuid })).toBe(uuid);
+    expect(sessionTabTitle({ ...codex, codexSessionId: uuid })).toBe("codex · Projekt");
+  });
+
+  it.each(["claude", "agent"] as const)("%s nutzt die Claude-ID oder ersatzweise die Cockpit-ID", kind => {
+    const record = { ...basis, kind };
+    expect(conversationId(record)).toBe(basis.id);
+    expect(sessionTabTitle(record)).toBe("12345678 · Projekt");
+    const neu = { ...record, claudeSessionId: uuid };
+    expect(conversationId(neu)).toBe(uuid);
+    expect(sessionTabTitle(neu)).toBe("00335600 · Projekt");
+  });
+
+  it("lässt Shell und eigene Befehle ohne Gesprächs-ID und mit bisherigem Titel", () => {
+    const shell: SessionRecord = { ...basis, kind: "shell" };
+    const command: SessionRecord = { ...basis, kind: "command", commandName: "Demo", commandLine: "demo" };
+    expect(conversationId(shell)).toBeNull();
+    expect(conversationId(command)).toBeNull();
+    expect(sessionTabTitle(shell)).toBe("12345678 · Projekt");
+    expect(sessionTabTitle(command)).toBe("Demo · Projekt");
   });
 });
 

@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildEnv } from "../src/core/claude-launch";
-import { ideEnv } from "../src/core/ide-protocol";
+import { IDE_ENV_KEYS, ideEnv } from "../src/core/ide-protocol";
+import { ideAllowed } from "../src/core/fcc-access";
 import type { SessionRecord } from "../src/core/session-model";
 import { Launcher } from "../src/host/launcher";
 import { ON_WINDOWS } from "./helpers/platform";
@@ -12,7 +13,7 @@ const START = { startKind: "new" as const, fresh: false, resumeConversations: tr
 const shellRecord: SessionRecord = { id: "11111111-1111-4111-8111-111111111111", name: "Shell", kind: "shell", cwd: "/tmp", createdAt: "2026-10-05T00:00:00.000Z" };
 
 // Läuft die Suite aus einer Cockpit-Sitzung, erbt process.env die IDE-Variablen dieser Sitzung; der Launcher reicht process.env weiter.
-const IDE_VARS = ["ENABLE_IDE_INTEGRATION", "CLAUDE_CODE_SSE_PORT"] as const;
+const IDE_VARS = IDE_ENV_KEYS;
 const inherited = Object.fromEntries(IDE_VARS.map((k) => [k, process.env[k]]));
 beforeAll(() => {
   for (const k of IDE_VARS) delete process.env[k];
@@ -22,6 +23,16 @@ afterAll(() => {
 });
 
 describe("buildEnv mit IDE-Brücke", () => {
+  it("FCC erhält auch geerbte IDE-Variablen nur bei wirksamer Zustimmung", () => {
+    for (const ideBridge of [true, false]) for (const fccIdeBridge of [true, false]) {
+      const settings = { ideBridge, fccIdeBridge };
+      const allowed = ideAllowed({ id: "fcc-proxy", ide: true }, settings);
+      const env = buildEnv(ideEnv(1111), [], null, allowed ? ideEnv(2222) : {});
+      for (const key of IDE_ENV_KEYS) expect(env[key]).toBe(ideBridge && fccIdeBridge ? ideEnv(2222)[key] : undefined);
+      expect(ideAllowed({ id: "claude", ide: true }, settings)).toBe(ideBridge);
+      expect(ideAllowed({ id: "codex", ide: false }, settings)).toBe(false);
+    }
+  });
   it("ohne Zusatz keine IDE-Variablen", () => {
     const env = buildEnv({ HOME: "/h" }, ["/a"], null);
     expect("ENABLE_IDE_INTEGRATION" in env).toBe(false);

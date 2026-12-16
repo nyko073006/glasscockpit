@@ -11,6 +11,16 @@ describe("parseSessionFile", () => {
       sessionId: ID, contextTokens: 82_000, usedPercentage: 41, model: "Opus 5.5", writtenAt: 1_000,
     });
   });
+  it("liest optionalen Effort mit einem bis 16 ASCII-Zeichen", () => {
+    for (const effort of ["x", "xhigh", "A_0-".repeat(4)]) {
+      expect(parseSessionFile(gut({ effort }))?.effort).toBe(effort);
+    }
+  });
+  it("ignoriert ungültigen Effort ohne die Sitzung zu verwerfen", () => {
+    for (const effort of ["", "high\n", "x\u001bhigh", "a".repeat(17), "höher", "x high", 1, null]) {
+      expect(parseSessionFile(gut({ effort }))).toStrictEqual(parseSessionFile(gut()));
+    }
+  });
   it("kaputt, leer, kein Objekt: null", () => {
     for (const t of ["", "  \n", "{ kaputt", "[1]", "42", "null", "\"x\""]) expect(parseSessionFile(t)).toBeNull();
   });

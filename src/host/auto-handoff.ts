@@ -4,6 +4,7 @@ import { type AutoAction, type AutoRequest, type AutoState, DoneDedupe, autoDone
 import type { Texts } from "../core/texts/en";
 import type { SessionFile } from "../core/session-file";
 import type { SessionRecord } from "../core/session-model";
+import { providerFor } from "../core/providers";
 import type { ActivitySignal } from "../core/session-activity";
 import type { CockpitSettings } from "../core/settings";
 import { TRANSCRIPT_REFRESH_MAX_MS, VIEW_TYPE_TERMINAL } from "../core/constants";
@@ -16,7 +17,7 @@ export interface AutoHandoffDeps {
   record(id: string): SessionRecord | null;
   claudeId(id: string): string;
   /** Wartet bis SESSION_FILE_WAIT_MS auf eine Sitzungsdatei mit written_at >= Fertig (Sekunden); sonst null. */
-  readContext(claudeId: string, doneAtMs: number): Promise<number | null>;
+  readContext(claudeId: string, doneAtMs: number, sessionId: string): Promise<number | null>;
   /**
    * Transkript der Sitzung frisch lesen, sobald es nach dem Fertig (doneAtMs) geschrieben wurde, damit handoffBlock,
    * requests und questionOpen die gerade beendete Antwort kennen. Claude Code schreibt sie erst ~100 ms nach dem Fertig.
@@ -138,7 +139,7 @@ export class AutoHandoffHost {
   private readonly closeTimers = new Map<string, number>();
   /** Weitergearbeitet nach dem Auto-Text (Tippen, Plugin-Sendung): beim Fristbeginn nicht schließen. */
   private readonly worked = new Set<string>();
-  /** Zähler echter Eingaben je Sitzung: ändert er sich während des Wartens auf die Sitzungsdatei, gilt das Fertig nicht. */
+  /** Revision aller Eingaben je Sitzung, auch bei ausgeschalteter Automatik. */
   private readonly inputSeq = new Map<string, number>();
 
   private readonly deps: AutoHandoffDeps;
@@ -152,27 +153,44 @@ export class AutoHandoffHost {
     if (!this.dedupe.accept(id, this.deps.now())) return;
     if (this.running.has(id)) return;
     const record = this.deps.record(id);
-    if (!record || record.kind !== "claude" || !this.deps.darwin) return;
+    if (!providerFor(record?.kind)?.autoHandoff || !this.deps.darwin) return;
     // Ausgeschaltet nichts lesen; eine schon ausgelöste Übergabe wird aber zu Ende verfolgt.
     if (!this.deps.settings().autoHandoff && !this.isAutoSource(id)) return;
     this.running.add(id);
     void this.evaluate(id).finally(() => this.running.delete(id));
   }
 
+  /** Nur eine neu gestartete PTY beginnt leer. Ein weiterer Split behält denselben Entwurf. */
+  startInput(id: string): void {
+    if (this.inputs.delete(id)) this.inputChanged(id, false);
+  }
+
+  /** Gemeinsamer Sperrschlüssel aller Splits, gültig bis zum PTY-Wechsel. */
+  inputBinding(id: string): object {
+    return this.input(id);
+  }
+
+  inputClean(id: string): boolean {
+    return this.input(id).clean();
+  }
+
+  inputRevision(id: string): number {
+    return this.inputSeq.get(id) ?? 0;
+  }
+
   userInput(id: string, data: string): void {
     if (!this.input(id).userInput(data)) return;
-    this.inputSeq.set(id, (this.inputSeq.get(id) ?? 0) + 1);
-    this.keepWorking(id);
+    this.inputChanged(id, false);
   }
 
-  pluginInsert(id: string): void {
+  pluginInsert(id: string, automatic = false): void {
     this.input(id).pluginInsert();
-    this.keepWorking(id);
+    this.inputChanged(id, automatic);
   }
 
-  pluginSend(id: string): void {
+  pluginSend(id: string, automatic = false): void {
     this.input(id).pluginSend();
-    this.keepWorking(id);
+    this.inputChanged(id, automatic);
   }
 
   /** Vom Auto-Auslöser gestartet: Zustand sent oder closing. */
@@ -187,7 +205,9 @@ export class AutoHandoffHost {
   }
 
   /** Nach dem Auto-Text weitergearbeitet: laufende Frist abbrechen, sonst für den Fristbeginn vormerken. */
-  private keepWorking(id: string): void {
+  private inputChanged(id: string, automatic: boolean): void {
+    this.inputSeq.set(id, this.inputRevision(id) + 1);
+    if (automatic) return;
     const phase = this.states.get(id)?.phase;
     if (phase === "sent") {
       this.worked.add(id);
@@ -214,15 +234,15 @@ export class AutoHandoffHost {
 
   private async evaluate(id: string): Promise<void> {
     const claudeId = this.deps.claudeId(id);
-    const seq = this.inputSeq.get(id) ?? 0;
+    const seq = this.inputRevision(id);
     // Einmal festhalten: readContext und Refresh messen ab demselben Fertig, auch wenn das Warten Zeit kostet.
     const doneAtMs = this.deps.now();
-    const contextTokens = await this.deps.readContext(claudeId, doneAtMs);
+    const contextTokens = await this.deps.readContext(claudeId, doneAtMs, id);
     if (this.stale(id, claudeId)) return;
     await this.refresh(id, doneAtMs);
     if (this.stale(id, claudeId)) return;
     // Arbeitet Claude schon wieder (busy, Frage) oder kam seit dem Fertig echte Eingabe, ist die Zeile nicht mehr ruhig.
-    const quiet = this.deps.lastSignal(id) === "done" && (this.inputSeq.get(id) ?? 0) === seq;
+    const quiet = this.deps.lastSignal(id) === "done" && this.inputRevision(id) === seq;
     const settings = this.deps.settings();
     const result = autoDone(this.states.get(id), {
       nowMs: this.deps.now(),
@@ -231,7 +251,7 @@ export class AutoHandoffHost {
       firedFor: this.deps.fired(id),
       contextTokens,
       threshold: settings.contextHandoff,
-      inputClean: quiet && this.input(id).clean(),
+      inputClean: quiet && this.inputClean(id),
       questionOpen: this.deps.questionOpen(id),
       handoffBlock: this.deps.handoffBlock(id),
       requests: this.deps.requests(id),
@@ -276,7 +296,6 @@ export class AutoHandoffHost {
           this.deps.notice(t["handoff.auto.failed"](this.name(id), t["handoff.auto.reason.send-failed"]));
           return;
         }
-        this.input(id).pluginSend();
         this.deps.notice(t["handoff.auto.started"](this.name(id)));
         return;
       }

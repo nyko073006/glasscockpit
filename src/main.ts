@@ -6,6 +6,9 @@ import { ChoiceModal } from "./host/file-viewer-modal";
 import { handoffCachedRepo, handoffWriteConfig, handoffWriteReason } from "./host/handoff-write";
 import { CODEX_SIGNAL_POLL_MS, type CodexSignal } from "./core/codex-signal";
 import type { CodexSignalFile } from "./host/codex-signal-file";
+import { ProviderHelpSessions } from "./host/provider-help";
+import { contextLevel } from "./core/provider-status";
+import { ProviderStatusSource, statuslineNeedsUpdate, updateStatusline } from "./host/provider-status";
 import { Notice, Plugin, type WorkspaceLeaf, parseYaml, setTooltip } from "obsidian";
 import { existsSync } from "fs";
 import { homedir } from "os";
@@ -14,7 +17,7 @@ import { alertDue } from "./core/attention";
 import { type StartKind } from "./core/claude-start";
 import { planCockpitSplit, planNewSessionPlacement } from "./core/cockpit-split";
 import type { CockpitFeedActions } from "./core/cockpit-feed";
-import { HANDOFF_RELOAD_DEBOUNCE_MS, HANDOFF_START_TIMEOUT_MS, PULL_TICK_MS, SESSION_FILES_DIR, TAB_SHADOW_CLASS, THRESHOLDS_FILE, TOKENS_TODAY_FILE, TRANSCRIPTS_DIR, USAGE_TICK_MS, VIEW_TYPE_DASHBOARD, VIEW_TYPE_TERMINAL } from "./core/constants";
+import { STATUSLINE_FILE, FCC_SESSION_FILES_DIR, CODEX_SESSIONS_DIR, HANDOFF_RELOAD_DEBOUNCE_MS, HANDOFF_START_TIMEOUT_MS, PULL_TICK_MS, SESSION_FILES_DIR, TAB_SHADOW_CLASS, THRESHOLDS_FILE, TOKENS_TODAY_FILE, TRANSCRIPTS_DIR, USAGE_SNAPSHOT_FILE, USAGE_TICK_MS, VIEW_TYPE_DASHBOARD, VIEW_TYPE_TERMINAL } from "./core/constants";
 import { discover, type LaunchEntry, type LaunchKind } from "./core/discovery";
 import { isExcluded, type ExclusionPlan, type IgnoreFilter } from "./core/exclusion";
 import { formatDiagnosis, formatLaunchInfo } from "./core/diagnose";
@@ -27,7 +30,8 @@ import { SessionManager } from "./core/session-manager";
 import { SessionActivity, radarInputs, type RadarInput } from "./core/session-activity";
 import { StartSlots } from "./core/start-slots";
 import { programChoices, type SessionProgram } from "./core/programs";
-import { isClaudeLike, appearsInRadar, type CockpitData, type DashboardArea, type DashboardMemo, type SessionKind, type SessionRecord, backupSuffix, claudeIdOf, isUuid, parseDataText, planAfterLoad, reopenNotice, uniqueName } from "./core/session-model";
+import { isFccKind, providerFor, supportsHandoff, type ProviderId } from "./core/providers";
+import { isClaudeLike, appearsInRadar, type CockpitData, type DashboardArea, type DashboardMemo, type SessionKind, type SessionRecord, backupSuffix, claudeIdOf, conversationId, parseDataText, planAfterLoad, reopenNotice, uniqueName } from "./core/session-model";
 import { repeatsQuestion } from "./core/attention";
 import { readSessionId } from "./core/session-state";
 import { SessionStore } from "./core/session-store";
@@ -44,6 +48,7 @@ import { stoppedLine } from "./core/shell";
 import { DashboardView } from "./host/dashboard-view";
 import { EffortModal } from "./host/effort-modal";
 import { readOwnSessionFiles, readRadarFile } from "./host/feed-fs";
+import { writeSessionSteps } from "./host/provider-actions";
 import { AutoHandoffHost, detachKeepingFocus, openLeafBehind, waitForContext } from "./host/auto-handoff";
 import { CockpitFeedSource, feedSettingsKey } from "./host/feed-source";
 import { readExclusion } from "./host/exclusion-vault";
@@ -57,6 +62,12 @@ import { PullController } from "./host/git-pull";
 import { RemindersController } from "./host/reminders";
 import { IdeBridge } from "./host/ide-bridge";
 import { Launcher, type SpawnPlan } from "./host/launcher";
+import { fccSetupReady } from "./core/fcc-setup";
+import { FccSession, type FccStart } from "./host/fcc-session";
+import { FccApi, readFccProxyToken } from "./host/fcc-api";
+import { FccAccess } from "./host/fcc-access";
+import { FccServer, spawnFccServer } from "./host/fcc-server";
+import { FccSetupModal, type FccSetupDeps } from "./host/fcc-setup-modal";
 import { LaunchModal } from "./host/launch-modal";
 import { CockpitSettingTab } from "./host/settings-tab";
 import { type SessionChoice, handoffChoices, parseExtraDirs } from "./core/new-session";
@@ -76,7 +87,7 @@ import { TelegramNotifier } from "./host/telegram-notify";
 import { TerminalView } from "./host/terminal-view";
 import { openTerminalPath } from "./host/file-links";
 import { FileViewerModal } from "./host/file-viewer-modal";
-import { hostPlatform, obsidianLanguage, vaultBasePath } from "./host/host-platform";
+import { hostPlatform, hostTarget, obsidianLanguage, vaultBasePath } from "./host/host-platform";
 import { resolveLanguage, texts, type Reason, type Language } from "./core/i18n";
 import { openVaultFile } from "./host/vault-open";
 import { readOptionalTextFile, transcriptFs, writeFileAtomic } from "./host/usage-fs";
@@ -109,6 +120,10 @@ export default class GlasscockpitPlugin extends Plugin {
   private manager: SessionManager | null = null;
   private tracker: ViewTracker | null = null;
   private launcher: Launcher | null = null;
+  private fccServer: FccServer | null = null;
+  private fccSession: FccSession | null = null;
+  private fccSetup: FccSetupDeps | null = null;
+  private fccDialog: FccSetupModal | null = null;
   /** Abend 41: Settings-Datei je Claude-Sitzung (nur Windows; auf dem Mac ohne Ordner, tut nichts). */
   private settingsFiles: SettingsFiles | null = null;
   private ide: IdeBridge | null = null;
@@ -127,9 +142,10 @@ export default class GlasscockpitPlugin extends Plugin {
   private readonly recent = new RecentSessions();
   // Limit ohne Lücke: Plätze für Starts, die noch auf Login-Shell und Transkript-Suche warten.
   private readonly slots = new StartSlots();
-  // Wie die nächste Sitzung dieser id startet (new, restart, frisch); fehlt der Eintrag, ist es ein restore.
+  private providerHelp!: ProviderHelpSessions;
   private readonly codexSignals = new Map<string, CodexSignalFile>();
   private pollCodexIds?: () => void;
+  // Wie die nächste Sitzung dieser id startet (new, restart, frisch); fehlt der Eintrag, ist es ein restore.
   private readonly pendingStart = new Map<string, { startKind: StartKind; fresh: boolean; prompt?: string; delivery?: HandoffDelivery }>();
   private readonly handoffChannels = new Map<string, Awaited<ReturnType<typeof openHandoffChannel>>>();
   private deliveryHost?: HandoffDeliveryHost;
@@ -235,6 +251,36 @@ export default class GlasscockpitPlugin extends Plugin {
       });
     }
     const platform = hostPlatform();
+    const proxyToken = async () => {
+      const path = await launcher.programPath("fcc-codex");
+      return path ? readFccProxyToken(path, await launcher.loginEnvironment()) : null;
+    };
+    const api = new FccApi(undefined, proxyToken);
+    const statusPath = expandHome(STATUSLINE_FILE, home, platform);
+    const statuslineWarningOn = () => store.settings().statuslineWarning;
+    const outdated = () => statuslineNeedsUpdate(statusPath, statuslineWarningOn());
+    const fccDir = expandHome(FCC_SESSION_FILES_DIR, home, platform);
+    const handoffAvailable = (id: string) => {
+      const record = store.get(id);
+      const conversation = record && conversationId(record);
+      return conversation !== null && this.handoffChannels.get(id)?.active(conversation.toLowerCase()) === true;
+    };
+    const help = new ProviderHelpSessions({
+      settings: () => store.settings(), texts: () => this.uiTexts(), handoffAvailable,
+      running: id => this.manager?.isRunning(id) === true, vault: () => vaultBasePath(this.app), home,
+    });
+    this.providerHelp = help;
+    this.register(store.onSettingsChange(() => help.refreshAll()));
+    this.register(store.onChange(id => { if (id) help.refresh(id); }));
+    const providerStatus = new ProviderStatusSource({
+      observed: (id, status, nowMs) => help.observe(id, status.targets, contextLevel(status, store.settings(), nowMs) !== "unknown"),
+      outdated, fcc: { api, sessionDir: fccDir, port: id => this.fccSession?.port(id) },
+      sessionDir: expandHome(SESSION_FILES_DIR, home, platform),
+      usagePath: expandHome(USAGE_SNAPSHOT_FILE, home, platform),
+      codexRoot: expandHome(CODEX_SESSIONS_DIR, home, platform),
+      record: id => store.get(id),
+    });
+    this.register(() => providerStatus.dispose());
     // Abend 43: Unter Windows gewinnt die Schreibweise der Datei aus Obsidians Liste (IDE-Brücke und Terminal-Links); auf dem Mac bleibt alles beim Alten.
     const vaultPaths = platform === "win32" ? () => this.app.vault.getFiles().map((f) => f.path) : undefined;
     // Abend 41: Unter Windows liegt die Settings-Datei je Sitzung im Plugin-Ordner; auf dem Mac gibt es keinen Ordner, also nichts zu tun.
@@ -252,27 +298,62 @@ export default class GlasscockpitPlugin extends Plugin {
         : { signalGroup: (pid: number, signal: KillSignal) => process.kill(-pid, signal) }),
     });
     const tracker = new ViewTracker((id) => {
+      const record = store.get(id);
+      if (record) providerStatus.forget(record);
       this.activity.forget(id);
       void manager.kill(id);
+      void this.fccSession?.release(id);
     }, {
       set: (callback, ms) => window.setTimeout(callback, ms),
       clear: (handle) => window.clearTimeout(handle as number),
     });
     const launcher = new Launcher(
       (reason) => new Notice(this.uiTexts()["main.pathFallback"](reason), 10000),
-      // IDE-Brücke (Abend 16): erst nach dem Start des Servers, nur für Claude-Sitzungen.
-      async () => {
+      // Freigabe erst nach dem Start des Servers für den tatsächlichen Anbieter prüfen.
+      async provider => {
         await this.ide?.ready();
-        return this.ide?.env() ?? null;
+        return this.ide?.env(provider) ?? null;
       },
       undefined,
-      { texts: () => this.uiTexts(), platform, env: () => process.env, codexSignalDir: pluginDir ?? undefined, settingsFiles, systemRoot: process.env.SystemRoot },
+      { fccReady: () => hostTarget().platform === "darwin" && fccSetupReady(store),
+        onHelpOmitted: () => { new Notice(this.uiTexts()["help.failed"]); },
+        texts: () => this.uiTexts(), platform, env: () => process.env, codexSignalDir: pluginDir ?? undefined, settingsFiles, systemRoot: process.env.SystemRoot },
     );
     this.manager = manager;
     this.tracker = tracker;
     this.launcher = launcher;
+    if (hostTarget().platform === "darwin") {
+      const access = new FccAccess({
+        store, home: homedir(), vaultBase: () => vaultBasePath(this.app),
+        ask: ({ title, message, action }) => new Promise(resolve => {
+          const modal = new ChoiceModal(this.app, title, message, [
+            { label: t => t["dialog.cancel"], action: () => resolve(false) },
+            { label: action, warning: true, action: () => resolve(true) },
+          ], this.dialogLanguage);
+          const close = modal.onClose.bind(modal);
+          modal.onClose = () => {
+            close();
+            // ChoiceModal schließt vor der Knopfaktion. Escape und Schließen ohne Wahl brechen ab.
+            queueMicrotask(() => resolve(false));
+          };
+          modal.open();
+        }),
+      });
+      this.fccServer = new FccServer({
+        check: port => api.check(port),
+        spawn: async port => spawnFccServer(platform, await launcher.programPath("fcc-server"), port, await launcher.loginEnvironment()),
+        timers: { set: (callback, ms) => window.setTimeout(callback, ms), clear: handle => window.clearTimeout(handle as number) },
+        now: () => performance.now(),
+      });
+      this.fccSession = new FccSession({
+        platform, store, server: this.fccServer, api, access, outdated,
+        available: () => this.fccAvailable(),
+        proxyToken,
+        notice: reason => { new Notice(reason(this.uiTexts())); },
+      });
+    }
     this.deliveryHost = new HandoffDeliveryHost({
-      transfers: store.handoffs, available: program => launcher.programAvailable(program), uuid: () => crypto.randomUUID(),
+      transfers: store.handoffs, available: program => launcher.providerAvailable(program), uuid: () => crypto.randomUUID(),
       waitMs: 15_000, open: async (targetId, input) => {
         if (!store.get(targetId)) {
           const id = await this.createSession({ cwd: input.cwd, baseName: input.kind, kind: input.kind, reservedId: targetId, delivery: input,
@@ -307,6 +388,7 @@ export default class GlasscockpitPlugin extends Plugin {
       },
     });
     this.register(manager.onChange(() => {
+      help.refreshAll();
       for (const [id, channel] of this.handoffChannels) if (!manager.isRunning(id)) {
         this.handoffChannels.delete(id);
         void channel.close();
@@ -333,25 +415,31 @@ export default class GlasscockpitPlugin extends Plugin {
       ptyPid: (id) => manager.pidOf(id),
       home: homedir(),
       // Diff-Ansicht (Abend 17): Verbindung zu Sitzung über die pid; ein wartender Diff markiert die Sitzung als „Frage“.
-      sessions: () => manager.ids().filter((id) => isClaudeLike(store.get(id)?.kind)).map((id) => ({ id, pid: manager.pidOf(id) })),
+      sessions: () => manager.ids().map(id => ({ id, pid: manager.pidOf(id), provider: providerFor(store.get(id)?.kind) })),
       attention: (id) => this.viewsOf(id)[0]?.signalAttention("question"),
     });
     this.ide = ide;
     ide.install();
     void ide.sync();
     this.register(store.onSettingsChange(() => void ide.sync()));
+    this.register(manager.onChange(() => ide.sessionsChanged()));
     // Abend 33: Filter für die IDE-Brücke schon vor dem ersten Claude-Start und nach jedem Umschalten der Sperre.
     void this.exclusionFor(store.settings());
     this.register(store.onSettingsChange(() => void this.exclusionFor(store.settings())));
 
     const telegram = new TelegramNotifier({ texts: () => this.uiTexts(), settings: () => store.settings(), record: (id) => store.get(id), home: homedir(), platform });
 
+    const bindCodex = (id: string, next: string | null) => {
+      const previous = store.get(id);
+      if (previous) providerStatus.forget(previous);
+      store.setCodexSessionId(id, next);
+    };
     const pollCodex = (closing = false) => {
       for (const [id, file] of this.codexSignals) {
         const exists = manager.has(id);
         const running = manager.isRunning(id);
         for (const signal of file.read()) {
-          if (signal.kind === "session") store.setCodexSessionId(id, signal.id);
+          if (signal.kind === "session") bindCodex(id, signal.id);
           if (!closing && exists) this.receiveCodexSignal(id, signal, telegram);
         }
         if (closing || !running) {
@@ -368,8 +456,9 @@ export default class GlasscockpitPlugin extends Plugin {
         const record = store.get(id);
         return record ? claudeIdOf(record) : id;
       },
-      readContext: (claudeId, doneAtMs) => waitForContext(
-        (ids, now) => readOwnSessionFiles(expandHome(SESSION_FILES_DIR, home, platform), ids, now),
+      readContext: (claudeId, doneAtMs, sessionId) => waitForContext(
+        (ids, now) => readOwnSessionFiles(isFccKind(store.get(sessionId)?.kind)
+          ? fccDir : expandHome(SESSION_FILES_DIR, home, platform), ids, now),
         claudeId,
         doneAtMs,
         { now: () => Date.now(), sleep: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)) },
@@ -404,8 +493,24 @@ export default class GlasscockpitPlugin extends Plugin {
           tracker,
           ptyFactory,
           plan: (id) => this.planFor(id),
+          providerStatus,
+          statuslineWarningOn,
+          updateStatusline: () => {
+            if (!statuslineWarningOn()) return;
+            new ChoiceModal(this.app, t => t["footer.outdated"], t => t["footer.updateConfirm"], [
+              { label: t => t["dialog.cancel"], action: () => {} },
+              { label: t => t["footer.update"], warning: true, action: () => {
+                if (!statuslineWarningOn()) return;
+                void updateStatusline(statusPath).then(
+                  updated => { if (updated) new Notice(this.uiTexts()["footer.updated"]); },
+                  () => new Notice(this.uiTexts()["footer.updateFailed"]),
+                );
+              } },
+            ], this.dialogLanguage).open();
+          },
+          codexSignalsAvailable: id => this.codexSignals.has(id),
           codexStarted: (id, plan) => {
-            if (plan.clearCodexId) store.setCodexSessionId(id, null);
+            if (plan.clearCodexId) bindCodex(id, null);
             if (plan.codexSignals) this.codexSignals.set(id, plan.codexSignals);
           },
           vaultBase: () => {
@@ -429,6 +534,8 @@ export default class GlasscockpitPlugin extends Plugin {
           adoptClaudeId: (sessionId, claudeId) => store.setClaudeSessionId(sessionId, claudeId, this.uiTexts()),
           handoffs: this.handoffs,
           handoffCheck: (sessionId) => this.handoffCheckFor(sessionId),
+          handoffAvailable,
+          showHelp: id => help.show(this.app, id),
           autoHandoff: this.autoHandoff,
           openPath: (target, refocus) => void openTerminalPath(target, {
             platform,
@@ -474,7 +581,7 @@ export default class GlasscockpitPlugin extends Plugin {
     const counter = new TokenCounter({
       settings: () => store.settings(),
       platform,
-      scan: (now) => scanner.scan(now),
+      scan: (now) => scanner.scan(now, store.all()),
       write: (content) => writeFileAtomic(tokensPath, content),
       now: () => new Date(),
       log: (m) => console.warn(m),
@@ -506,7 +613,7 @@ export default class GlasscockpitPlugin extends Plugin {
       radarInputs: () => this.radarInputs(),
       claudeControls: () => this.claudeControlsAvailable(),
       active: () => this.activeFeedSession(),
-      ownClaudeIds: () => store.all().filter((r) => isClaudeLike(r.kind)).map((r) => claudeIdOf(r)),
+      ownClaudeIds: () => store.all().filter((r) => providerFor(r.kind)?.status === "claude-files").map((r) => claudeIdOf(r)),
       tokens: () => tokensToday(counter.state(), counter.asOf()),
       repos: () => repoScan.snapshot(),
       day: () => dayScan.snapshot(),
@@ -597,7 +704,16 @@ export default class GlasscockpitPlugin extends Plugin {
     // Der Takt läuft immer, pull.tick() und reminders.tick() tun nur etwas, solange ein Dashboard offen ist.
     this.registerInterval(window.setInterval(() => { pull.tick(); reminders.tick(); }, PULL_TICK_MS));
 
-    this.addSettingTab(new CockpitSettingTab(this.app, this, store, hostPlatform()));
+    const settingsTab = new CockpitSettingTab(this.app, this, store, platform);
+    if (this.fccServer) {
+      this.fccSetup = {
+        ...this.dialogLanguage, installer: launcher.fccInstaller, api, server: this.fccServer, store,
+        openAdmin: url => { window.open(url, "_blank"); },
+        copy: text => navigator.clipboard.writeText(text),
+        ready: () => settingsTab.update(),
+      };
+    }
+    this.addSettingTab(settingsTab);
 
     const dashboardRibbon = this.addRibbonIcon("layout-dashboard", this.uiTexts()["main.dashboardRibbon"], () => {
       void this.openDashboard();
@@ -714,8 +830,8 @@ export default class GlasscockpitPlugin extends Plugin {
       name: commandTexts["command.copy-session-id"],
       checkCallback: (checking) => {
         const record = store.get(this.activeSessionId() ?? "");
-        const id = record?.kind === "codex"
-          ? (isUuid(record.codexSessionId) ? record.codexSessionId : null)
+        const id = record && providerFor(record.kind)?.signals === "hook-file"
+          ? conversationId(record)
           : this.app.workspace.getActiveViewOfType(TerminalView)?.claudeSessionId();
         if (!id) return false;
         if (!checking) void this.copySessionId(id);
@@ -840,7 +956,8 @@ export default class GlasscockpitPlugin extends Plugin {
         dashboardAtLoad: dashboardBeforeRegister || this.app.workspace.getLeavesOfType(VIEW_TYPE_DASHBOARD).length > 0,
       });
       const dropped = new Set(plan.prune);
-      const n = store.prune(records.filter((id) => !dropped.has(id)));
+      const n = store.prune(records.filter((id) => !dropped.has(id)
+        || (platform === "win32" && isFccKind(store.get(id)?.kind))));
       if (n > 0) console.debug(`Glasscockpit: ${n} Sitzungseinträge ohne Tab entfernt`);
       // Sofort leeren: Ein späterer Neustart soll nichts doppelt öffnen.
       store.setOpenAtUnload([]);
@@ -863,6 +980,7 @@ export default class GlasscockpitPlugin extends Plugin {
     if (this.usageTimer !== null) window.clearInterval(this.usageTimer);
     this.usageTimer = null;
     // PTY-Kinder sterben sonst erst mit dem Renderer. Die Leaves selbst bleiben.
+    for (const view of this.terminalViews()) view.disposeFooter();
     this.pollCodexIds?.();
     // Die Schließ-Frist überdauert kein Neuladen.
     this.autoHandoff?.dispose();
@@ -870,6 +988,12 @@ export default class GlasscockpitPlugin extends Plugin {
     void this.store?.flush();
     // Eskalation läuft über Fenster-Timer weiter, auch wenn das Plugin schon entladen ist.
     void this.manager?.killAll();
+    void this.providerHelp?.dispose().catch(() => {});
+    if (this.fccDialog?.active) this.fccDialog.close();
+    this.fccDialog = null;
+    this.fccSetup = null;
+    void this.fccSession?.dispose();
+    void this.fccServer?.dispose();
     this.settingsFiles?.clear();
   }
 
@@ -918,15 +1042,15 @@ export default class GlasscockpitPlugin extends Plugin {
     return radarInputs(sessions, this.activity);
   }
 
-  /** Übergabe-Check einer Cockpit-Sitzung (Lampe, später Rückfrage vor /clear); null bei unbekannter oder Shell-Sitzung. */
+  /** Übergabe-Check für Lampe und Rückfrage vor Clear oder Neu. */
   private async handoffCheckFor(sessionId: string): Promise<HandoffCheck | null> {
     const record = this.store?.get(sessionId);
-    if (!record || !isClaudeLike(record.kind) || !this.store) return null;
+    if (!record || !providerFor(record.kind) || !this.store) return null;
     const s = this.store.settings();
     const platform = hostPlatform();
     const env = withPathDirs(process.env, await (this.launcher?.pathDirs() ?? Promise.resolve([])), platform);
     return readHandoffCheck({
-      current: this.handoffs.current(sessionId), claudeId: claudeIdOf(record), cwd: record.cwd, prefix: s.handoffPrefix,
+      current: this.handoffs.current(sessionId), claudeId: conversationId(record), cwd: record.cwd, prefix: s.handoffPrefix,
       home: homedir(), vaultBase: vaultBasePath(this.app), dailyDir: s.dailyDir, now: new Date(), env,
     });
   }
@@ -935,7 +1059,7 @@ export default class GlasscockpitPlugin extends Plugin {
   private activeFeedSession(): { id: string; name: string; claudeId: string } | null {
     const id = this.activeSessionId();
     const record = id ? this.store?.get(id) : null;
-    return id && record && isClaudeLike(record.kind) ? { id, name: record.name, claudeId: claudeIdOf(record) } : null;
+    return id && record && providerFor(record.kind)?.status === "claude-files" ? { id, name: record.name, claudeId: claudeIdOf(record) } : null;
   }
 
   /**
@@ -966,14 +1090,25 @@ export default class GlasscockpitPlugin extends Plugin {
   /** Abend 19h: Handoff-Pfade, die gerade aufgenommen werden (Schutz gegen doppeltes „Weiter“). */
   private readonly handoffsInFlight = new Set<string>();
 
+  openFccSetup(): void {
+    if (!this.fccSetup || this.fccDialog?.active) return;
+    this.fccDialog = new FccSetupModal(this.app, this.fccSetup);
+    this.fccDialog.open();
+  }
+
+  async fccAvailable(): Promise<boolean> {
+    return this.launcher?.providerAvailable("fcc-proxy") ?? false;
+  }
+
   /** Dialog „Wo soll claude starten?“: Command „Neue Sitzung“ und das Plus auf dem Knauf des Schalthebels (Feld newSession). */
   private async openNewSessionModal(store: SessionStore, program?: SessionProgram, onlyCustom = false): Promise<void> {
     if (!program) {
-      const codexAvailable = !onlyCustom && (await this.launcher?.programAvailable("codex") ?? false);
-      const { customCommands, defaultProgram } = store.settings();
-      const programs = programChoices(customCommands, codexAvailable, defaultProgram, onlyCustom);
+      const codexAvailable = !onlyCustom && (await this.launcher?.providerAvailable("codex") ?? false);
+      const available = !onlyCustom && await this.fccAvailable();
+      const { customCommands, defaultProgram, defaultBuiltinFcc } = store.settings();
+      const programs = programChoices(customCommands, codexAvailable, defaultProgram, onlyCustom, { available, preferred: defaultBuiltinFcc });
       if (programs.length === 0) return;
-      if (programs.length > 1 || onlyCustom) {
+      if (programs.length > 1 || onlyCustom || defaultBuiltinFcc) {
         new ProgramModal(this.app, this.dialogLanguage, programs, (selected) => {
           void this.openNewSessionModal(store, selected);
         }).open();
@@ -982,41 +1117,44 @@ export default class GlasscockpitPlugin extends Plugin {
       program = programs[0];
     }
     const selected = program;
+    const provider = providerFor(selected.kind);
+    const catalog = supportsHandoff(provider) ? provider.catalog : undefined;
+    const programName = provider ? provider.titlePrefix ?? undefined : selected.name;
     const s = store.settings();
     let handoffs: SessionChoice[] = [];
     try {
-      if (selected.kind === "claude") {
+      if (catalog === "vault") {
         const r = await readOpenHandoffs(this.app.vault, s, parseYaml, homedir(), hostPlatform());
         for (const e of r.errors) console.warn(`Glasscockpit: ${e}`);
         handoffs = handoffChoices(r.items, this.vaultPath(), s.handoffPrompt, (d) => existsSync(d), this.handoffsInFlight, hostPlatform());
-      } else if (selected.kind === "codex" && catalogEnabled(s.handoffProjects, effectiveHandoffRoots(s, homedir(), hostPlatform())) && hostPlatform() !== "win32") {
+      } else if (catalog === "worktrees" && catalogEnabled(s.handoffProjects, effectiveHandoffRoots(s, homedir(), hostPlatform())) && hostPlatform() !== "win32") {
         const { files, errors } = await this.catalogFiles(store);
         if (errors.length) new Notice(handoffWriteReason(errors[0], this.uiTexts()));
         handoffs = catalogChoices(files, parseYaml);
       }
     } catch (e) {
-      if (selected.kind === "codex") new Notice(handoffWriteReason(e, this.uiTexts()));
+      if (catalog === "worktrees") new Notice(handoffWriteReason(e, this.uiTexts()));
       console.warn("Glasscockpit: Handoffs nicht lesbar, Menü ohne Weiter-Einträge", e);
     }
     new NewSessionModal(this.app, {
       ...this.dialogLanguage,
       vaultPath: () => this.vaultPath(),
-      programName: selected.kind === "claude" ? undefined : selected.name,
+      programName,
       projectsRoot: () => store.settings().projectsRoot,
       hiddenDirs: () => store.settings().hiddenProjectDirs,
       extraDirs: () => store.settings().extraProjectDirs,
       handoffs,
       // Eine Lesefunktion je geöffnetem Dialog (der Zwischenspeicher gilt nur für ihn), die Einstellung wird bei jedem Aufruf frisch gelesen.
-      lastUsed: selected.kind === "claude" ? (() => {
+      lastUsed: provider?.transcript ? (() => {
         let f: ((cwd: string) => number) | undefined;
         return () => store.settings().newSessionOrder === "recent" ? (f ??= createLastUsed()) : undefined;
       })() : () => undefined,
       choose: (choice) => {
-        if (choice.catalog) { this.chooseCatalogOrigin(store, choice.catalog); return; }
-        if (choice.handoff) { void this.takeUpHandoff(choice, choice.handoff); return; }
+        if (choice.catalog && provider) { this.chooseCatalogOrigin(store, choice.catalog, provider.id); return; }
+        if (choice.handoff && supportsHandoff(provider)) { void this.takeUpHandoff(choice, choice.handoff, provider.id); return; }
         void this.createSession({
           cwd: choice.cwd,
-          baseName: selected.kind === "claude" ? choice.baseName : lastSegment(hostPlatform(), choice.cwd) || choice.baseName,
+          baseName: programName ? lastSegment(hostPlatform(), choice.cwd) || choice.baseName : choice.baseName,
           kind: selected.kind,
           ...(selected.kind === "command" ? { commandName: selected.name, commandLine: selected.commandLine } : {}),
         });
@@ -1026,7 +1164,7 @@ export default class GlasscockpitPlugin extends Plugin {
   }
 
   private async openCodexSession(store: SessionStore): Promise<void> {
-    if (!(await this.launcher?.programAvailable("codex"))) {
+    if (!(await this.launcher?.providerAvailable("codex"))) {
       new Notice(this.uiTexts()["main.codexNotFound"]);
       return;
     }
@@ -1050,7 +1188,7 @@ export default class GlasscockpitPlugin extends Plugin {
   }
 
   /** Abend 19h: Sitzung mit Startnachricht starten; erst wenn sie läuft, den Handoff als aufgenommen markieren. */
-  private async takeUpHandoff(choice: SessionChoice, h: NonNullable<SessionChoice["handoff"]>): Promise<void> {
+  private async takeUpHandoff(choice: SessionChoice, h: NonNullable<SessionChoice["handoff"]>, provider: ProviderId): Promise<void> {
     if (this.handoffsInFlight.has(h.path)) { new Notice(this.uiTexts()["main.handoffAlreadyInFlight"]); return; }
     this.handoffsInFlight.add(h.path);
     try {
@@ -1059,7 +1197,7 @@ export default class GlasscockpitPlugin extends Plugin {
       const prompt = template !== undefined && h.task !== undefined
         ? fillHandoffPrompt(template, { datei: h.path, auftrag: h.task })
         : h.prompt;
-      const id = await this.createSession({ cwd: choice.cwd, baseName: choice.baseName, kind: "claude", prompt });
+      const id = await this.createSession({ cwd: choice.cwd, baseName: choice.baseName, kind: provider, prompt });
       if (!id || !manager) return;
       if (h.repoMissing) new Notice(this.uiTexts()["main.repoMissing"]);
       const started = await awaitRunning({
@@ -1180,6 +1318,7 @@ export default class GlasscockpitPlugin extends Plugin {
     for (const view of this.viewsOf(id)) view.detach(stoppedLine(this.uiTexts()));
     this.activity.forget(id);
     void this.manager?.kill(id);
+    void this.fccSession?.release(id);
     const record = this.store?.get(id);
     if (record && isClaudeLike(record.kind)) this.settingsFiles?.remove(claudeIdOf(record));
   }
@@ -1206,6 +1345,7 @@ export default class GlasscockpitPlugin extends Plugin {
     if (views.length > 0) this.pendingStart.set(id, { startKind: "restart", fresh });
     this.activity.forget(id);
     await this.manager?.kill(id);
+    await this.fccSession?.release(id);
     for (const view of views) await view.reconnect();
   }
 
@@ -1353,53 +1493,110 @@ export default class GlasscockpitPlugin extends Plugin {
     if (!reservation.ok) {
       return { ok: false, message: this.uiTexts()["main.sessionLimit"](max) };
     }
+    const provider = providerFor(record.kind);
+    const isFcc = isFccKind(record.kind);
+    const delivery = start.delivery;
+    let fcc: FccStart | undefined;
+    let help: Awaited<ReturnType<ProviderHelpSessions["prepare"]>> | undefined;
     let plan: SpawnPlan;
     let openedChannel: Awaited<ReturnType<typeof openHandoffChannel>> | undefined;
+    const abort = async () => {
+      if (openedChannel) void openedChannel.close();
+      await Promise.all([help?.finish(false), fcc?.finish(false), delivery && this.deliveryHost?.unsent(id, delivery)]);
+    };
     try {
-      const channel = openedChannel = hostPlatform() === "darwin" && (record.kind === "claude" || record.kind === "codex")
-        ? await this.openTransferChannel(record, start.delivery).catch(error => {
-          if (start.delivery) throw error;
+      if (isFcc && !this.fccSession) {
+        reservation.release();
+        await abort();
+        return { ok: false, message: this.uiTexts()["settings.fcc.windows"] };
+      }
+      const channel = openedChannel = hostPlatform() === "darwin" && supportsHandoff(providerFor(record.kind))
+        ? await this.openTransferChannel(record, delivery).catch(error => {
+          if (delivery) throw error;
           new Notice(this.uiTexts()["handoff.transfer.channel-unavailable"]);
           return undefined;
         }) : undefined;
-      const handoffChannel = channel && { ...channel, instructions: this.uiTexts()["handoff.source.instructions"] };
-      plan = await launcher.plan(record, { ...start, handoffChannel, handoffPrompt: start.delivery?.prompt, resumeConversations: store.settings().resumeConversations, fullscreen: store.settings().fixedPrompt, smoothScroll: store.settings().smoothScroll, effort: store.settings().nextEffort, skipPermissions: store.settings().skipPermissions, codexSkipPermissions: store.settings().codexSkipPermissions, windowsShell: store.settings().windowsShell, exclusion: isClaudeLike(record.kind) ? await this.exclusionFor(store.settings()) : undefined });
-      const delivery = start.delivery;
-      if (plan.ok && channel) {
+      const handoffChannel = channel && { ...channel, instructions: this.uiTexts()["handoff.source.instructions"](record.kind) };
+      const filters = {
+        exclusion: isClaudeLike(record.kind) ? await this.exclusionFor(store.settings()) : undefined,
+      };
+      if (isFcc) {
+        fcc = await this.fccSession?.prepare(record) ?? undefined;
+        if (!fcc) {
+          reservation.release();
+          await abort();
+          return { ok: false, message: this.uiTexts()["fcc.failed"] };
+        }
+      }
+      const permissions = {
+        skipPermissions: store.settings().skipPermissions, codexSkipPermissions: store.settings().codexSkipPermissions,
+      };
+      if (provider) {
+        try {
+          help = await this.providerHelp.prepare(id, record.cwd, {
+            provider, targets: fcc?.targets ?? null, handoffEnabled: !!channel,
+            skipPermissions: provider.launch === "codex-cli" ? permissions.codexSkipPermissions : permissions.skipPermissions,
+            exclusionEnabled: !!filters.exclusion?.settings.permissions,
+          });
+        } catch {
+          // Der Launcher meldet den fehlenden Verweis erst nach erfolgreichem Start.
+        }
+      }
+      plan = await launcher.plan(record, { ...start, ...filters, ...permissions, fcc, windowsShell: store.settings().windowsShell,
+        handoffChannel, handoffPrompt: delivery?.prompt, helpReference: help?.write ?? null,
+        resumeConversations: store.settings().resumeConversations, fullscreen: store.settings().fixedPrompt,
+        smoothScroll: store.settings().smoothScroll, effort: store.settings().nextEffort,
+      });
+      if (plan.ok && provider) {
         const original = plan;
+        const sessionHelp = help;
         plan = { ...original, handoffPrivate: !!delivery,
-          beforeSpawn: delivery ? () => this.deliveryHost!.authorize(id, delivery) : undefined,
+          beforeSpawn: async () => {
+            if (original.beforeSpawn && !await original.beforeSpawn()) return false;
+            return !delivery || await this.deliveryHost!.authorize(id, delivery);
+          },
           afterSpawn: async created => {
-            if (!created) {
-              if (delivery) await this.deliveryHost!.unsent(id, delivery);
-              void channel.close();
-            } else {
+            try {
+              if (!created) { await abort(); return; }
+              if (fcc) {
+                void fcc.finish(true);
+                manager.handle(id)?.onExit(() => { void this.fccSession?.release(id); });
+                if (original.adoptClaudeId) store.setClaudeSessionId(id, original.adoptClaudeId);
+              }
               if (delivery) this.deliveryHost!.spawned(id, delivery);
-              this.handoffChannels.set(id, channel);
-              manager.handle(id)?.onExit(() => {
-                if (this.handoffChannels.get(id) === channel) this.handoffChannels.delete(id);
-                void channel.close();
-              });
+              if (channel) {
+                this.handoffChannels.set(id, channel);
+                manager.handle(id)?.onExit(() => {
+                  if (this.handoffChannels.get(id) === channel) this.handoffChannels.delete(id);
+                  void channel.close();
+                });
+              }
+              await sessionHelp?.finish(true, original.helpOmitted);
+            } finally {
+              await original.afterSpawn?.(created);
             }
           },
         };
-      } else if (channel) {
-        void channel.close();
-        if (delivery) await this.deliveryHost!.unsent(id, delivery);
       }
     } catch (fehler) {
       reservation.release();
-      if (openedChannel) void openedChannel.close();
-      if (start.delivery) await this.deliveryHost?.unsent(id, start.delivery);
+      await abort();
+      if (isFcc) return { ok: false, message: this.uiTexts()["fcc.failed"] };
       throw fehler;
     }
     if (!plan.ok) {
       reservation.release();
+      await abort();
       return plan;
     }
-    // Neue Claude-Unterhaltung: ID im Eintrag speichern, die Cockpit-id bleibt.
-    if (plan.adoptClaudeId) store.setClaudeSessionId(record.id, plan.adoptClaudeId);
-    return { ...plan, release: reservation.release };
+    // Bei konkurrierenden FCC-Views übernimmt erst die erzeugte PTY die neue Gesprächs-ID.
+    if (!fcc && plan.adoptClaudeId) store.setClaudeSessionId(record.id, plan.adoptClaudeId);
+    const release = plan.release;
+    return { ...plan, release: () => {
+      reservation.release();
+      release();
+      void fcc?.finish(false);
+    } };
   }
 
   private async transferConfig(store: SessionStore) {
@@ -1416,8 +1613,8 @@ export default class GlasscockpitPlugin extends Plugin {
       await this.transferConfig(store), parseYaml, only);
   }
 
-  private chooseCatalogOrigin(store: SessionStore, item: CatalogItem): void {
-    const choose = (origin: CatalogFile) => void this.takeCatalog(store, item, origin).catch(error =>
+  private chooseCatalogOrigin(store: SessionStore, item: CatalogItem, kind: ProviderId): void {
+    const choose = (origin: CatalogFile) => void this.takeCatalog(store, item, origin, kind).catch(error =>
       new Notice(handoffWriteReason(error, this.uiTexts())));
     if (item.origins.length === 1) { choose(item.origins[0]); return; }
     new ChoiceModal(this.app, t => t["dialog.newSession"], () => item.title, item.origins.map(origin => ({
@@ -1428,12 +1625,12 @@ export default class GlasscockpitPlugin extends Plugin {
 
   private readonly catalogRequests = new CatalogRequests();
 
-  private async takeCatalog(store: SessionStore, item: CatalogItem, origin: CatalogFile) {
+  private async takeCatalog(store: SessionStore, item: CatalogItem, origin: CatalogFile, kind: ProviderId) {
     const status = await this.catalogRequests.take(origin, item.task, {
       language: this.uiLanguage(),
       records: () => store.handoffs.all(),
       current: async selected => (await this.catalogFiles(store, selected)).files,
-      start: choice => this.startCatalogHandoff(choice),
+      start: choice => this.startCatalogHandoff({ ...choice, kind }),
       mark: async selected => {
         const path = relativeInside(hostPlatform(), this.vaultPath(), selected.path);
         const file = path && this.app.vault.getFileByPath(path);
@@ -1453,7 +1650,7 @@ export default class GlasscockpitPlugin extends Plugin {
   /** Task 6 liefert den gerade ausgewählten, explizit freigegebenen Katalogtreffer.
    * validate prüft dessen Projektzuordnung, aktuellen Inhalt und Zielordner erneut. */
   async startCatalogHandoff(choice: {
-    language?: Language; path: string; cwd: string; task?: string; requestId: string;
+    language?: Language; kind?: ProviderId; path: string; cwd: string; task?: string; requestId: string;
     validate(): Promise<void>; taken(): Promise<void>;
   }) {
     const store = this.store;
@@ -1466,9 +1663,10 @@ export default class GlasscockpitPlugin extends Plugin {
     const previous = store.handoffs.get(choice.requestId);
     const begin = await store.handoffs.begin(sourceId, choice.requestId, previous?.startedDay ?? isoDay(new Date()));
     if (!begin.ok) throw Error();
-    const ready = await store.handoffs.ready(choice.requestId, "codex", choice.cwd, choice.path, task);
+    const kind = choice.kind ?? "codex";
+    const ready = await store.handoffs.ready(choice.requestId, kind, choice.cwd, choice.path, task);
     if (!ready.ok) throw Error();
-    return this.deliveryHost.deliver({ sourceId, requestId: choice.requestId, cwd: choice.cwd, kind: "codex",
+    return this.deliveryHost.deliver({ sourceId, requestId: choice.requestId, cwd: choice.cwd, kind,
       prompt: t["handoff.transfer.prompt"](choice.path, task, choice.requestId),
       validate: () => choice.validate(), taken: () => choice.taken() });
   }
@@ -1482,6 +1680,7 @@ export default class GlasscockpitPlugin extends Plugin {
       config: () => this.transferConfig(store),
       cachedRepo: file => handoffCachedRepo(this.app.metadataCache, file),
       ptyPid: () => this.manager?.pidOf(record.id),
+      sessionStarted: () => this.providerHelp.refresh(record.id),
       live: channel => this.manager?.isRunning(record.id) === true && this.handoffChannels.get(record.id) === channel,
     }, record, delivery);
   }
@@ -1619,10 +1818,6 @@ export default class GlasscockpitPlugin extends Plugin {
   /** Schritte schreiben und den Tab nach vorn holen; meldet der automatischen Übergabe, ob abgeschickt oder nur eingefügt wurde. */
   private deliver(id: string, steps: SendStep[]): boolean {
     const wrote = this.writeSteps(id, steps);
-    if (wrote) {
-      if (steps.at(-1)?.data.endsWith("\r")) this.autoHandoff?.pluginSend(id);
-      else this.autoHandoff?.pluginInsert(id);
-    }
     const leaf = this.viewsOf(id)[0]?.leaf;
     if (leaf) {
       void this.app.workspace.revealLeaf(leaf);
@@ -1633,27 +1828,18 @@ export default class GlasscockpitPlugin extends Plugin {
 
   /** Abend 54: Text absenden, ohne den Tab nach vorn zu holen oder den Fokus zu nehmen. Enter getrennt (buildSubmit), sonst schluckt Claude Code es bei langem Text. */
   private sendQuiet(id: string, text: string): boolean {
-    return this.writeSteps(id, buildSubmit(text));
+    return this.writeSteps(id, buildSubmit(text), true);
   }
 
-  /** Schritte in die PTY schreiben; verzögerte Schritte prüfen vorher erneut, ob die Sitzung noch läuft. Nur schreiben. */
-  private writeSteps(id: string, steps: SendStep[]): boolean {
-    const manager = this.manager;
-    if (!manager) return false;
-    let wrote = false;
-    for (const step of steps) {
-      const write = (): boolean => {
-        if (!manager.isRunning(id)) {
-          new Notice(this.uiTexts()["main.ended"]);
-          return false;
-        }
-        manager.handle(id)?.write(step.data);
-        return true;
-      };
-      if (step.delayMs <= 0) wrote = write() || wrote;
-      else window.setTimeout(write, step.delayMs);
+  /** Auch allgemeine Sendungen behalten ihren ursprünglichen Griff bis zum letzten Schritt. */
+  private writeSteps(id: string, steps: SendStep[], automatic = false): boolean {
+    const handle = this.manager?.handle(id);
+    if (!handle?.isCurrent() || !this.autoHandoff) {
+      new Notice(this.uiTexts()["main.ended"]);
+      return false;
     }
-    return wrote;
+    return writeSessionSteps(id, handle, steps, this.autoHandoff,
+      () => !automatic || this.activity.get(id)?.signal !== "question", automatic);
   }
 
   private vaultPath(): string {

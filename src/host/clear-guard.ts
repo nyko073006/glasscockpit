@@ -1,6 +1,6 @@
-import { type HandoffCheck, type HandoffCheckInput, clearNeedsConfirm } from "../core/handoff-check";
+import { type HandoffCheck, clearNeedsConfirm } from "../core/handoff-check";
 
-// Nachtrag 43j: Rückfrage beim Klick auf /clear. Nur der Link ruft das, getipptes /clear kann das Cockpit nicht abfangen.
+// Rückfrage für den Clear-Link und die Fußleiste. Getippte Befehle kann das Cockpit nicht abfangen.
 // Der Check hilft, er sperrt nicht: Scheitert er, wird ohne Rückfrage eingefügt.
 
 export interface ClearGuardDeps {
@@ -8,8 +8,8 @@ export interface ClearGuardDeps {
   enabled: () => boolean;
   /** Check der eigenen Sitzung; null bei Shell oder unbekannter Sitzung. */
   check: () => Promise<HandoffCheck | null>;
-  /** Rückfrage mit den Lücken; onYes fügt ein. */
-  confirm: (gaps: string[], onYes: () => void, input?: HandoffCheckInput) => void;
+  /** Auch Schließen ohne Auswahl liefert false. */
+  confirm: (gaps: string[]) => Promise<boolean>;
   insert: () => void;
   log: (m: string) => void;
 }
@@ -18,10 +18,10 @@ export interface ClearGuardDeps {
 export interface ClearGuardState { busy: boolean }
 
 export async function guardedClearInsert(d: ClearGuardDeps, state: ClearGuardState = { busy: false }): Promise<void> {
-  if (!d.enabled()) { d.insert(); return; }
   if (state.busy) return;
   state.busy = true;
   try {
+    if (!d.enabled()) { d.insert(); return; }
     let check: HandoffCheck | null;
     try {
       check = await d.check();
@@ -31,8 +31,7 @@ export async function guardedClearInsert(d: ClearGuardDeps, state: ClearGuardSta
       return;
     }
     const gaps = clearNeedsConfirm(check, true);
-    if (gaps === null) d.insert();
-    else d.confirm(gaps, d.insert, check?.input);
+    if (gaps === null || await d.confirm(gaps)) d.insert();
   } finally {
     state.busy = false;
   }

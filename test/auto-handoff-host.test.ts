@@ -35,7 +35,7 @@ function rig(opts: { kind?: SessionKind; darwin?: boolean; settings?: Partial<Co
     darwin: opts.darwin ?? true,
     record: (id) => (id === ID ? record : null),
     claudeId: () => CID,
-    readContext: async (_cid, at) => { reads.push(at); return state.context; },
+    readContext: async (_cid, at, tab) => { expect(tab).toBe(ID); reads.push(at); return state.context; },
     requests: () => state.requests,
     refreshTranscript: async () => {},
     handoffBlock: () => state.block,
@@ -78,6 +78,45 @@ function rig(opts: { kind?: SessionKind; darwin?: boolean; settings?: Partial<Co
 }
 
 describe("AutoHandoffHost (Abend 54, Task 4)", () => {
+  it("eine neue PTY übernimmt keinen Entwurf ihrer Vorgängerin", () => {
+    const { host } = rig();
+    host.userInput(ID, "Entwurf");
+    const revision = host.inputRevision(ID);
+    host.startInput(ID);
+    expect(host.inputClean(ID)).toBe(true);
+    expect(host.inputRevision(ID)).toBeGreaterThan(revision);
+  });
+
+  it("die zwei Schreibschritte der Automatik zählen, ohne die eigene Schließfrist abzubrechen", async () => {
+    const r = rig({ settings: { autoHandoffCloseMin: 0 } });
+    r.deps.sendQuiet = id => {
+      r.host.pluginInsert(id, true);
+      r.host.pluginSend(id, true);
+      return true;
+    };
+    await r.fire();
+    expect(r.host.inputRevision(ID)).toBe(2);
+    await r.confirm();
+    expect(r.closed).toEqual([ID]);
+  });
+
+  it("verfolgt Eingabe und Revision je Sitzung auch ohne Automatik", () => {
+    const { host } = rig({ kind: "codex", settings: { autoHandoff: false } });
+    const state = () => [host.inputClean(ID), host.inputRevision(ID)];
+    expect(state()).toEqual([true, 0]);
+    host.userInput(ID, "\x1b[I\x1b[12;40R");
+    host.pluginInsert("andere");
+    expect(state()).toEqual([true, 0]);
+    host.userInput(ID, "\x1b[200~a\nb\x1b[201~");
+    expect(state()).toEqual([false, 1]);
+    host.userInput(ID, "\r");
+    expect(state()).toEqual([true, 2]);
+    host.pluginInsert(ID);
+    expect(state()).toEqual([false, 3]);
+    host.pluginSend(ID);
+    expect(state()).toEqual([true, 4]);
+  });
+
   it("zweimal Fertig derselben Sitzung innerhalb 2 s (zwei Tabs) sendet genau einmal", async () => {
     const r = rig();
     await r.done(150_000);
@@ -572,4 +611,10 @@ describe("AutoHandoffHost, Transkript frisch lesen (Abend 54b, Task 2)", () => {
     expect(r.timers.size).toBe(0);
   });
 
+});
+
+it("löst auch für FCC die bestehende automatische Übergabe aus", async () => {
+  const r = rig({ kind: "fcc-proxy" });
+  await r.fire();
+  expect(r.sent).toEqual(["Weiter"]);
 });

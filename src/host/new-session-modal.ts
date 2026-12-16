@@ -5,6 +5,7 @@ import { existsSync, readdirSync, statSync } from "fs";
 import { homedir } from "os";
 import { hostPlatform } from "./host-platform";
 import { type SessionProgram } from "../core/programs";
+import { isFccKind, providerFor } from "../core/providers";
 import { ChoiceModal } from "./file-viewer-modal";
 import { type SessionChoice, handoffLabel, loadProjectDirs, parseExtraDirs, parseHiddenDirs, sessionChoices, vaultFirst } from "../core/new-session";
 
@@ -155,9 +156,8 @@ export class ProgramModal extends LocalizedSuggestModal<SessionProgram> {
   }
 
   getItemText(item: SessionProgram): string {
-    if (item.kind === "claude") return this.t["program.claude"];
-    if (item.kind === "codex") return this.t["program.codex"];
-    return item.name;
+    const provider = providerFor(item.kind);
+    return isFccKind(item.kind) ? this.t["program.fcc"] : provider?.name ?? item.name;
   }
 
   onChooseItem(item: SessionProgram): void {

@@ -8,6 +8,7 @@ import { enSettings } from "./en-settings";
 
 const enCommands = {
   "program.claude": "Claude Code",
+  "program.fcc": "FCC (built-in)",
   "program.codex": "Codex",
   "dialog.programCwd": (name: string) => `Where should ${name} start?`,
   "dialog.catalogVault": "Vault handoff",
@@ -50,6 +51,8 @@ export const en = {
   ...enDialogs,
   ...enCockpit,
   ...enCards,
+  "provider.inputBlocked": "Clear the input line or send your draft.",
+  "provider.questionBlocked": "Answer the pending question first.",
   "dashboard.title": "Cockpit dashboard",
   "dashboard.pull.now": "Pull now",
   "dashboard.openSettings": "Open settings",

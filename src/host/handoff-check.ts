@@ -20,7 +20,8 @@ export async function gitClean(dir: string, env: Record<string, string>, run: ty
 
 export interface HandoffCheckDeps {
   current: CurrentHandoff | null;
-  claudeId: string;
+  /** Aktuelle Gesprächs-ID, bei Codex bis zum ersten SessionStart unbekannt. */
+  claudeId: string | null;
   cwd: string;
   prefix: string;
   home: string;

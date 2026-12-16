@@ -35,11 +35,13 @@ export class TerminalPane {
   private readonly onResize: ResizeCallback;
   private readonly host: HTMLElement;
   private readonly container: HTMLElement;
-  // Pixel, die Obsidians Statusleiste unten in die Pane ragt; so viel Abstand hält der Host unten frei.
+  private insetTarget: HTMLElement | null = null;
   private inset = 0;
   private readonly term: Terminal;
   private readonly fitAddon = new FitAddon();
-  private readonly observer: ResizeObserver;
+  private observer: ResizeObserver | null = null;
+  private observedWindow: Window | null = null;
+  private observedBar: Element | null = null;
   private readonly readColor: ReadVar;
   private lastReported: string | null = null;
   private disposed = false;
@@ -103,30 +105,46 @@ export class TerminalPane {
     // Diagnose „leere Pane“: Zeichnet xterm überhaupt?
     this.term.onRender(() => this.renders++);
 
-    const win = container.win as PopoutWindow;
+    this.updateInset();
+    this.fit();
+  }
+
+  /** Nach einem Fensterwechsel gehören auch Beobachter und Statusleiste ins neue Dokument. */
+  private observeSize(bar: Element | null): void {
+    const win = this.container.win as PopoutWindow;
+    if (this.observer && this.observedWindow === win && this.observedBar === bar) return;
+    this.observer?.disconnect();
+    this.observedWindow = win;
+    this.observedBar = bar;
     this.observer = new win.ResizeObserver(() => {
       this.updateInset();
       this.fit();
     });
     this.observer.observe(this.host);
-    this.updateInset();
-    this.fit();
+    if (bar) this.observer.observe(bar);
   }
 
-  /**
-   * Obsidians Statusleiste (.status-bar) schwebt unten rechts über der Pane und verdeckte dort die unterste
-   * Zeile. Hier wird gemessen, wie weit sie hineinragt, und der Host unten um genau so viel gekürzt. Die Leiste
-   * wird im Dokument der Pane gesucht (Pop-out-Fenster); fehlt sie dort, bleibt der Abstand 0.
-   * Aufrufen bei Größenänderung und layout-change.
-   */
+  /** Mit Fußleiste zählt der gesamte Inhalt, sonst wie bisher nur die Terminalfläche.
+   * Der gemessene untere Rand bleibt vom gesetzten Abstand unabhängig. */
   updateInset(): void {
     if (this.disposed) return;
     const bar = this.container.ownerDocument.querySelector(OBSIDIAN_STATUS_BAR);
-    const px = bar ? Math.ceil(bottomOverlap(this.container.getBoundingClientRect(), bar.getBoundingClientRect())) : 0;
+    this.observeSize(bar);
+    const area = this.insetTarget?.parentElement ?? this.container;
+    const px = bar ? Math.ceil(bottomOverlap(area.getBoundingClientRect(), bar.getBoundingClientRect())) : 0;
     if (px === this.inset) return;
     this.inset = px;
-    this.host.style.bottom = `${px}px`;
+    this.host.style.bottom = this.insetTarget ? "0px" : `${px}px`;
+    if (this.insetTarget) this.insetTarget.style.marginBottom = `${px}px`;
     this.fit();
+  }
+
+  setInsetTarget(target: HTMLElement | null): void {
+    if (this.disposed || this.insetTarget === target) return;
+    this.insetTarget?.style.removeProperty("margin-bottom");
+    this.insetTarget = target;
+    this.inset = -1; // Auch bei gleicher Pixelzahl wechselt der Empfänger.
+    this.updateInset();
   }
 
   /** fit() nur mit tauglichen Maßen: Versteckte Tabs messen 0 px. */
@@ -295,7 +313,8 @@ export class TerminalPane {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.observer.disconnect();
+    this.observer?.disconnect();
+    this.insetTarget?.style.removeProperty("margin-bottom");
     this.input.dispose();
     this.sink = null;
     this.untrackPresses();

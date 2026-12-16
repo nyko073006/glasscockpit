@@ -2,21 +2,27 @@ import { texts, type Reason } from "../core/i18n";
 import type { Texts } from "../core/texts/en";
 import { accessSync, constants, statSync } from "fs";
 import { homedir } from "os";
-import { buildArgs, buildEnv, buildTerminalEnv, findBinary, notFoundMessage, tabTitle } from "../core/claude-launch";
+import { join } from "node:path";
+import { codexHelpArgument } from "../core/provider-help";
+import { readOptionalTextFile } from "./usage-fs";
+import { buildArgs, buildEnv, buildTerminalEnv, findBinary, findFccProgram, notFoundMessage, tabTitle } from "../core/claude-launch";
 import { type StartKind, planClaudeStart } from "../core/claude-start";
 import { CLAUDE_BINARY, IDE_ENV_WAIT_MS, LOGIN_SHELL_TIMEOUT_MS, SHELL_FALLBACK } from "../core/constants";
 import type { LaunchInfo } from "../core/diagnose";
 import type { EffortStep } from "../core/effort";
 import { fixedPaths, mergePath, windowsFixedPaths } from "../core/login-path";
-import { type Platform, pathKey, splitPathList, system32Path } from "../core/platform-path";
+import { type Platform, isAbsolutePath, joinPath, pathKey, splitPathList, system32Path } from "../core/platform-path";
 import { smoothScrollStart } from "../core/smooth-wheel";
 import { hookSettings, windowsSettings } from "../core/attention";
-import { CMD_LINE_LIMIT, cmdBatchCommandLine, cmdShimCommandLine } from "../core/cmd-shim";
+import { CMD_LINE_LIMIT, cmdBatchCommandLine, cmdOverflow, cmdShimCommandLine } from "../core/cmd-shim";
 import type { SessionMeta } from "../core/session-manager";
-import { type SessionRecord, claudeIdOf, canResume, isUuid, sessionTabTitle } from "../core/session-model";
+import { type SessionRecord, claudeIdOf, conversationId, sessionTabTitle } from "../core/session-model";
 import { type ShellSpawn, buildShellSpawn } from "../core/shell";
+import type { FccStart } from "./fcc-session";
+import { FccInstaller } from "./fcc-install";
 import { readLoginShell } from "./login-shell";
 import { splitCommandLine } from "../core/programs";
+import { isFccKind, providerFor, supportsHandoff, type Provider, type ProviderId } from "../core/providers";
 import type { SettingsFiles } from "./settings-files";
 import { codexHookArgs, CODEX_SIGNAL_PATH, CODEX_SIGNAL_CWD } from "../core/codex-signal";
 import { CodexSignalFile } from "./codex-signal-file";
@@ -28,11 +34,12 @@ import { transcriptExists } from "./transcript-reader";
  * bekommen muss (der Aufrufer speichert sie). release: gibt den Limit-Platz frei, sobald gespawnt ist oder der Start scheitert.
  */
 export type SpawnPlan =
-  | { ok: true; beforeSpawn?: () => Promise<boolean>; afterSpawn?: (created: boolean) => Promise<void>; handoffPrivate?: boolean; spawn: ShellSpawn; meta: SessionMeta; notice: string | null; adoptClaudeId: string | null; codexSignals?: CodexSignalFile; clearCodexId?: boolean; release: () => void }
+  | { ok: true; helpOmitted?: boolean; ideEnabled?: boolean; beforeSpawn?: () => Promise<boolean>; afterSpawn?: (created: boolean) => Promise<void>; handoffPrivate?: boolean; spawn: ShellSpawn; meta: SessionMeta; notice: string | null; adoptClaudeId: string | null; codexSignals?: CodexSignalFile; clearCodexId?: boolean; release: () => void }
   | { ok: false; message: string };
 
 /** Wie die Sitzung gestartet wird (Abend 11): Startart, erzwungen frisch, Einstellung „Unterhaltung fortsetzen“. */
 export interface StartContext {
+  fcc?: FccStart;
   startKind: StartKind;
   fresh: boolean;
   resumeConversations: boolean;
@@ -49,6 +56,8 @@ export interface StartContext {
   prompt?: string;
   /** Exakter, einmalig autorisierter Auftrag für den reservierten Zieltab. */
   handoffPrompt?: string;
+  /** null bedeutet, dass die Vorbereitung bereits vor der Programmwahl gescheitert ist. */
+  helpReference?: null | string | ((ide: boolean, signals: boolean) => Promise<string>);
   handoffChannel?: { rpcPath: string; hookPath: string; instructions: string };
   /** Abend 33: Ausschluss für diese Sitzung (Regeln für --settings, graue Zeile); zum Startzeitpunkt berechnet, Shell-Tabs ignorieren ihn. */
   exclusion?: { settings: Record<string, unknown>; notice: string | null };
@@ -57,7 +66,7 @@ export interface StartContext {
 }
 
 /** Variablen der IDE-Brücke für Claude-Sitzungen; null, wenn sie aus ist oder nicht läuft. */
-export type IdeEnvSource = () => Record<string, string> | null | Promise<Record<string, string> | null>;
+export type IdeEnvSource = (provider: Provider) => Record<string, string> | null | Promise<Record<string, string> | null>;
 
 /** Plattform und Env, aus denen der Launcher PATH und Startumgebung bildet (Abend 41); Vorgabe darwin und process.env. */
 export interface LauncherOptions {
@@ -67,6 +76,8 @@ export interface LauncherOptions {
   /** Settings-Datei je Sitzung (nur Windows, Abend 41); fehlt sie, startet Claude dort nicht. */
   settingsFiles?: SettingsFiles;
   codexSignalDir?: string;
+  fccReady?: () => boolean;
+  onHelpOmitted?: () => void;
   /** %SystemRoot% für cmd.exe; fehlt er, gilt C:\Windows. Der Host liest ihn aus process.env, src/core nie. */
   systemRoot?: string;
   /** Ob ein Programm ausführbar vorhanden ist; Vorgabe: Dateisystem (Tests reichen einen Fake herein). */
@@ -98,17 +109,19 @@ function isDirectory(path: string): boolean {
 }
 
 /**
- * Was eine View starten soll, bestimmt vom Sitzungseintrag: Shell oder claude ohne Shell
- * (PATH aus der Login-Shell, feste Liste als Rückfall). Was mit einem vorhandenen oder fehlenden Transkript geschieht,
- * entscheidet planClaudeStart.
+ * Der Sitzungseintrag bestimmt Shell, eigenen Befehl oder Anbieter. Die Anbieter wählen die
+ * Startstrategie, den PATH liefert die Login-Shell mit einer festen Liste als Rückfall.
  */
 export class Launcher {
+  readonly fccInstaller: FccInstaller;
   private readonly currentTexts: () => Texts;
   private readonly onFallback: (reason: string) => void;
   private readonly ideEnv: IdeEnvSource;
   private readonly ideWaitMs: number;
   private readonly options: LauncherOptions;
   private env: Promise<LaunchEnv> | null = null;
+  private fccEnv?: Promise<LaunchEnv>;
+  private readonly helpWarnings = new Set<string>();
 
   /** ideEnv: Variablen der IDE-Brücke für Claude-Sitzungen, null wenn sie aus ist oder nicht läuft (Shell bekommt sie nie). */
   constructor(
@@ -122,6 +135,10 @@ export class Launcher {
     this.ideEnv = ideEnv;
     this.ideWaitMs = ideWaitMs;
     this.options = options;
+    this.fccInstaller = new FccInstaller({
+      platform: options.platform, exists: options.exists ?? isExecutable,
+      environment: () => this.loginEnvironment(true),
+    });
   }
 
   /** Einmal beim Laden: Die Login-Shell läuft im Hintergrund, das Ergebnis bleibt im Speicher. */
@@ -133,13 +150,36 @@ export class Launcher {
     if (start.handoffPrompt !== undefined && this.options.platform === "win32") {
       return { ok: false, message: this.currentTexts()["handoff.transfer.windows"] };
     }
+    let provider: Provider | null;
     switch (record.kind) {
       case "shell": return this.planShell(record, start);
-      case "codex":
-      case "command": return this.planProgram(record, start);
-      case "claude":
-      case "agent": return this.planClaude(record, start);
+      case "command": provider = null; break;
+      default:
+        provider = providerFor(record.kind);
+        if (!provider) return { ok: false, message: this.currentTexts()["settings.program.invalid"] };
     }
+    if (isFccKind(record.kind)) {
+      if (this.options.platform !== "darwin") return { ok: false, message: this.currentTexts()["settings.fcc.windows"] };
+      if (!start.fcc) return { ok: false, message: this.currentTexts()["fcc.notReady"] };
+    } else if (start.fcc) return { ok: false, message: this.currentTexts()["fcc.proxy"] };
+    if (!isDirectory(record.cwd)) return { ok: false, message: this.currentTexts()["main.launcher.noFolder"](record.cwd) };
+    if (!supportsHandoff(provider)) start = { ...start, handoffChannel: undefined, handoffPrompt: undefined };
+    return provider?.launch === "claude-cli"
+      ? this.planClaude(record, start, provider)
+      : this.planProgram(record, start, provider);
+  }
+
+  // Auch zwei gleichzeitig wiederhergestellte Tabs teilen die Meldung erst nach dem tatsächlichen Spawn.
+  private helpResult(binary: string, helpOmitted: boolean) {
+    if (!helpOmitted) return { helpOmitted };
+    return {
+      helpOmitted,
+      afterSpawn: async (created: boolean) => {
+        if (!created || this.helpWarnings.has(binary)) return;
+        this.helpWarnings.add(binary);
+        this.options.onHelpOmitted?.();
+      },
+    };
   }
 
   private async planShell(record: SessionRecord, start: StartContext): Promise<SpawnPlan> {
@@ -156,24 +196,57 @@ export class Launcher {
   }
 
   async programAvailable(program: string): Promise<boolean> {
-    return this.binary(program, await this.environment()) !== null;
+    return (await this.programPath(program)) !== null;
   }
 
-  private binary(program: string, env: LaunchEnv): string | null {
-    return findBinary(program, env.dirs, this.options.exists ?? isExecutable, this.options.platform, true);
+  async programPath(program: string): Promise<string | null> {
+    if (this.options.platform === "darwin" && (program === "fcc-server" || program === "fcc-codex")) {
+      const { PATH } = await this.loginEnvironment();
+      return findFccProgram(program, splitPathList("darwin", PATH), this.options.exists ?? isExecutable);
+    }
+    return this.binary(program, await this.environment());
   }
 
-  private async planProgram(record: SessionRecord, start: StartContext): Promise<SpawnPlan> {
+  async providerAvailable(id: ProviderId): Promise<boolean> {
+    const provider = providerFor(id);
+    if (!provider) return false;
+    if (isFccKind(id)) {
+      if (this.options.platform !== "darwin" || !this.options.fccReady?.()) return false;
+      return this.binary(provider.binary, await this.environment(), false) !== null && this.options.fccReady();
+    }
+    return this.programAvailable(provider.binary);
+  }
+
+  /** Die Einrichtung liest die Login-Shell erneut, ohne den PATH anderer Sitzungen zu verändern. */
+  async loginEnvironment(refresh = false): Promise<Record<string, string>> {
+    const { platform } = this.options;
+    if (refresh && platform === "darwin") this.fccEnv = this.readEnv("fcc");
+    const env = await (this.fccEnv ?? this.environment());
+    const base = this.options.env();
+    if (platform !== "darwin") return buildTerminalEnv(base, env.dirs, env.lang, platform);
+    // ~/.local/bin und Homebrew sind schon in fixedPaths enthalten.
+    const extra = [base.UV_INSTALL_DIR, base.UV_TOOL_BIN_DIR, base.XDG_BIN_HOME,
+      base.XDG_DATA_HOME && joinPath(platform, base.XDG_DATA_HOME, "..", "bin")];
+    const dirs = mergePath(env.dirs, extra.filter((p): p is string => !!p), [])
+      .filter(dir => isAbsolutePath(platform, dir));
+    return buildTerminalEnv(base, dirs, env.lang, platform);
+  }
+
+  private binary(program: string, env: LaunchEnv, includeScripts = true): string | null {
+    return findBinary(program, env.dirs, this.options.exists ?? isExecutable, this.options.platform, includeScripts);
+  }
+
+  private async planProgram(record: SessionRecord, start: StartContext, provider: Provider | null): Promise<SpawnPlan> {
     const t = this.currentTexts();
-    if (!isDirectory(record.cwd)) return { ok: false, message: t["main.launcher.noFolder"](record.cwd) };
-    const words = record.kind === "codex" ? ["codex"] : splitCommandLine(record.commandLine ?? "");
+    const words = provider ? [provider.binary] : splitCommandLine(record.commandLine ?? "");
     if (!words) return { ok: false, message: t["settings.program.invalid"] };
     const [program, ...args] = words;
-    const resumeCodex = record.kind === "codex" && start.startKind !== "new" && start.resumeConversations && !start.fresh;
-    if (record.kind === "codex") {
+    const current = conversationId(record);
+    const resumeCodex = provider?.resume && start.startKind !== "new" && start.resumeConversations && !start.fresh;
+    if (provider) {
       if (resumeCodex) {
         args.push("resume");
-        if (isUuid(record.codexSessionId)) args.push(record.codexSessionId);
+        if (current) args.push(current);
       }
       if (start.codexSkipPermissions) args.push("--dangerously-bypass-approvals-and-sandbox");
     }
@@ -181,25 +254,27 @@ export class Launcher {
     const { platform, systemRoot } = this.options;
     const binary = this.binary(program, env);
     if (!binary) return { ok: false, message: notFoundMessage(program, env.dirs, platform, this.currentTexts()) };
-    let file = binary;
-    let spawnArgs: string | string[] = args;
-    if (platform === "win32" && /\.(cmd|bat)$/i.test(binary)) {
-      file = system32Path(systemRoot, "cmd.exe");
-      const line = cmdBatchCommandLine(binary, args);
-      if (line === null) return { ok: false, message: t["main.launcher.batchArguments"] };
-      spawnArgs = line;
-      const length = `${file} ${spawnArgs}`.length;
-      if (length > CMD_LINE_LIMIT) return { ok: false, message: t["main.launcher.cmdLength"](length, CMD_LINE_LIMIT) };
-    } else if (platform === "win32" && /\.ps1$/i.test(binary)) {
-      file = system32Path(systemRoot, "WindowsPowerShell", "v1.0", "powershell.exe");
-      spawnArgs = ["-NoLogo", "-NoProfile", "-File", binary, ...args];
-    }
     const terminalEnv = buildTerminalEnv(this.options.env(), env.dirs, env.lang, platform);
     delete terminalEnv[CODEX_SIGNAL_PATH];
     delete terminalEnv[CODEX_SIGNAL_CWD];
-    const codexSignals = record.kind === "codex" && platform === "darwin" && this.options.codexSignalDir
+    const codexSignals = provider?.signals === "hook-file" && platform === "darwin" && this.options.codexSignalDir
       ? CodexSignalFile.create(this.options.codexSignalDir, record.cwd)
       : null;
+    // Nur dieses Argumentpaar darf beim Rückfall entfallen. Hooks, MCP und Prompt bleiben erhalten.
+    const helpIndex = args.length;
+    let helpOmitted = !!provider && start.helpReference === null;
+    if (provider && start.helpReference) {
+      try {
+        const reference = typeof start.helpReference === "string" ? start.helpReference
+          : await start.helpReference(false, !!codexSignals);
+        const home = terminalEnv.CODEX_HOME || join(homedir(), ".codex");
+        const config = await readOptionalTextFile(join(home, "config.toml"));
+        if (config.kind === "error") throw Error();
+        args.push("-c", codexHelpArgument(config.kind === "ok" ? config.text : "", reference));
+      } catch {
+        helpOmitted = true;
+      }
+    }
     const channel = start.handoffChannel;
     delete terminalEnv[HANDOFF_HOOK_ENV];
     delete terminalEnv.GLASSCOCKPIT_HANDOFF_ROUTINE;
@@ -210,32 +285,51 @@ export class Launcher {
       terminalEnv[HANDOFF_HOOK_ENV] = channel.hookPath;
       terminalEnv.GLASSCOCKPIT_HANDOFF_ROUTINE = channel.instructions;
     }
-    if (record.kind === "codex" && start.startKind === "new" && start.handoffPrompt !== undefined) args.push("--", start.handoffPrompt);
+    if (start.startKind === "new" && start.handoffPrompt !== undefined) args.push("--", start.handoffPrompt);
+    else if (provider && start.startKind === "new" && start.prompt?.trim()) args.push("--", start.prompt);
+    let file = binary;
+    let spawnArgs: string | string[] = args;
+    if (platform === "win32" && /\.(cmd|bat)$/i.test(binary)) {
+      file = system32Path(systemRoot, "cmd.exe");
+      const format = provider && /\.cmd$/i.test(binary) ? cmdShimCommandLine : cmdBatchCommandLine;
+      let line = format(binary, args);
+      if (provider && start.helpReference && !helpOmitted && (line === null || cmdOverflow(file, line))) {
+        args.splice(helpIndex, 2);
+        helpOmitted = true;
+        line = format(binary, args);
+      }
+      if (line === null) return { ok: false, message: t["main.launcher.batchArguments"] };
+      spawnArgs = line;
+      const length = cmdOverflow(file, line);
+      if (length) return { ok: false, message: t["main.launcher.cmdLength"](length, CMD_LINE_LIMIT) };
+    } else if (platform === "win32" && /\.ps1$/i.test(binary)) {
+      file = system32Path(systemRoot, "WindowsPowerShell", "v1.0", "powershell.exe");
+      spawnArgs = ["-NoLogo", "-NoProfile", "-File", binary, ...args];
+    }
     return {
       ok: true,
+      ...this.helpResult(binary, helpOmitted),
       spawn: codexSignals
         ? { file, args, cwd: record.cwd, env: { ...terminalEnv, ...codexSignals.env } }
         : { file, args: spawnArgs, cwd: record.cwd, env: terminalEnv },
       ...(codexSignals ? { codexSignals } : {}),
-      ...(record.kind === "codex" && !resumeCodex && isUuid(record.codexSessionId) ? { clearCodexId: true } : {}),
+      ...(!resumeCodex && current ? { clearCodexId: true } : {}),
       meta: { kind: record.kind, title: sessionTabTitle(record) },
       notice: null, adoptClaudeId: null, release: () => undefined,
     };
   }
 
-  private async planClaude(record: SessionRecord, start: StartContext): Promise<SpawnPlan> {
-    if (!isDirectory(record.cwd)) return { ok: false, message: this.currentTexts()["main.launcher.noFolder"](record.cwd) };
+  private async planClaude(record: SessionRecord, start: StartContext, provider: Provider): Promise<SpawnPlan> {
     const env = await this.environment();
     const { platform } = this.options;
-    const binary = findBinary(CLAUDE_BINARY, env.dirs, this.options.exists ?? isExecutable, platform);
-    if (!binary) return { ok: false, message: notFoundMessage(CLAUDE_BINARY, env.dirs, platform, this.currentTexts()) };
-    const ide = await this.ideEnvWithin();
+    const binary = this.binary(provider.binary, env, false);
+    if (!binary) return { ok: false, message: notFoundMessage(provider.binary, env.dirs, platform, this.currentTexts()) };
     // Ein zweites claude mit derselben --session-id bricht ab; die Entscheidung trifft planClaudeStart.
     const current = claudeIdOf(record);
     const decision = planClaudeStart({
       claudeId: current,
       transcriptExists: await transcriptExists(current),
-      resumeConversations: canResume(record.kind) && start.resumeConversations,
+      resumeConversations: provider.resume && start.resumeConversations,
       fresh: start.fresh,
       startKind: start.startKind,
       newId: () => crypto.randomUUID(),
@@ -259,61 +353,84 @@ export class Launcher {
       settings = hookSettings({ ...start.exclusion?.settings, ...smooth.settings },
         channel ? events.map(event => ({ event, command: HANDOFF_HOOK })) : []);
     }
-    const args = buildArgs({
-      sessionId: decision.claudeId,
-      resume: decision.resume,
-      name: record.name,
-      agentName: record.kind === "agent" ? record.agentName : undefined,
-      settings,
-      effort: start.effort,
-      skipPermissions: start.skipPermissions,
-      prompt: channel ? undefined : start.prompt,
-    });
-    if (channel) {
-      args.push("--append-system-prompt", channel.instructions, "--mcp-config",
-        JSON.stringify({ mcpServers: { glasscockpit_handoff: { command: "/usr/bin/nc", args: ["-U", channel.rpcPath] } } }));
-      if (start.prompt && !start.handoffPrompt) args.push("--", start.prompt);
+    const ide = start.fcc && !start.fcc.ide ? null : await this.ideEnvWithin(provider);
+    let reference: string | undefined;
+    try {
+      reference = typeof start.helpReference === "function"
+        ? await start.helpReference(ide !== null, false) : start.helpReference ?? undefined;
+    } catch {
+      // Bei einem Dateifehler bleiben der Übergabekanal und die Startnachricht erhalten.
     }
-    if (start.startKind === "new" && start.handoffPrompt !== undefined) args.push("--", start.handoffPrompt);
+    const argumentsFor = (reference?: string) => {
+      const args = buildArgs({
+        sessionId: decision.claudeId,
+        resume: decision.resume,
+        name: record.name,
+        agentName: record.kind === "agent" ? record.agentName : undefined,
+        settings,
+        effort: start.effort,
+        skipPermissions: start.skipPermissions,
+        prompt: channel || reference || start.handoffPrompt !== undefined ? undefined : start.prompt,
+      });
+      const instructions = [channel?.instructions, reference].filter(Boolean).join("\n\n");
+      if (instructions) args.push("--append-system-prompt", instructions);
+      if (channel) {
+        args.push("--mcp-config",
+          JSON.stringify({ mcpServers: { glasscockpit_handoff: { command: "/usr/bin/nc", args: ["-U", channel.rpcPath] } } }));
+      }
+      if (start.startKind === "new" && start.handoffPrompt !== undefined) args.push("--", start.handoffPrompt);
+      else if ((channel || reference) && start.prompt?.trim()) args.push("--", start.prompt);
+      return args;
+    };
     // Ein npm-Shim (claude.cmd) startet nur über cmd.exe, mit fertiger Befehlszeile; claude.exe bekommt das Array.
     const viaCmd = platform === "win32" && /\.cmd$/i.test(binary);
     const file = viaCmd ? system32Path(this.options.systemRoot, "cmd.exe") : binary;
-    const spawnArgs = viaCmd ? cmdShimCommandLine(binary, args) : args;
-    // cmd.exe verarbeitet höchstens CMD_LINE_LIMIT Zeichen; das doppelte Escaping bläht lange Startnachrichten auf.
+    let spawnArgs = viaCmd ? cmdShimCommandLine(binary, argumentsFor(reference)) : argumentsFor(reference);
     if (typeof spawnArgs === "string") {
-      const length = `${file} ${spawnArgs}`.length;
-      if (length > CMD_LINE_LIMIT) {
+      if (reference && cmdOverflow(file, spawnArgs)) {
+        reference = undefined;
+        spawnArgs = cmdShimCommandLine(binary, argumentsFor());
+      }
+      const length = cmdOverflow(file, spawnArgs);
+      if (length) {
         this.options.settingsFiles?.remove(decision.claudeId);
         return { ok: false, message: this.currentTexts()["main.launcher.cmdLength"](length, CMD_LINE_LIMIT) };
       }
     }
-    const terminalEnv = buildEnv(this.options.env(), env.dirs, env.lang, { ...(ide ?? {}), ...smooth.env }, start.fullscreen, platform);
+    let terminalEnv = buildEnv(this.options.env(), env.dirs, env.lang, { ...(ide ?? {}), ...smooth.env }, start.fullscreen, platform);
     delete terminalEnv[HANDOFF_HOOK_ENV];
     delete terminalEnv.GLASSCOCKPIT_HANDOFF_ROUTINE;
     if (channel) terminalEnv[HANDOFF_HOOK_ENV] = channel.hookPath;
+    if (start.fcc) {
+      try { terminalEnv = start.fcc.applyEnv(terminalEnv); }
+      catch { return { ok: false, message: this.currentTexts()["fcc.proxy"] }; }
+    }
     return {
-      ok: true,
+      ok: true, ideEnabled: ide !== null,
+      ...this.helpResult(binary, start.helpReference !== undefined && !reference),
       spawn: {
         file,
         args: spawnArgs,
         cwd: record.cwd,
         env: terminalEnv,
       },
-      meta: { kind: "claude", title: tabTitle(record.name, decision.claudeId), ...(start.smoothScroll === true ? { smoothScroll: true } : {}) },
+      meta: { kind: record.kind, title: tabTitle(record.name, decision.claudeId), ...(start.smoothScroll === true ? { smoothScroll: true } : {}) },
       notice: [decision.notice, start.exclusion?.notice].filter((n): n is string => !!n).join("\n") || null,
       adoptClaudeId: decision.adoptId,
-      release: () => undefined,
+      release: () => {
+        if (start.fcc) delete terminalEnv.ANTHROPIC_AUTH_TOKEN;
+      },
     };
   }
 
   /** ideEnv höchstens ideWaitMs lang abwarten; bei Zeitüberschreitung oder Fehler null (Sitzung startet ohne die Variablen). */
-  private async ideEnvWithin(): Promise<Record<string, string> | null> {
+  private async ideEnvWithin(provider: Provider): Promise<Record<string, string> | null> {
     let timer: number | undefined;
     const timeout = new Promise<null>((resolve) => {
       timer = window.setTimeout(() => resolve(null), this.ideWaitMs);
     });
     try {
-      return await Promise.race([Promise.resolve().then(() => this.ideEnv()), timeout]);
+      return await Promise.race([Promise.resolve().then(() => this.ideEnv(provider)), timeout]);
     } catch (fehler) {
       console.warn("Glasscockpit, IDE-Brücke: Variablen nicht gelesen", fehler);
       return null;
@@ -330,7 +447,7 @@ export class Launcher {
   async info(): Promise<LaunchInfo> {
     const env = await this.environment();
     return {
-      binary: findBinary(CLAUDE_BINARY, env.dirs, this.options.exists ?? isExecutable, this.options.platform),
+      binary: this.binary(CLAUDE_BINARY, env, false),
       origin: env.origin,
       reason: env.reason?.(this.currentTexts()) ?? null,
       dirs: env.dirs,
@@ -342,7 +459,7 @@ export class Launcher {
     return this.env as Promise<LaunchEnv>;
   }
 
-  private async readEnv(): Promise<LaunchEnv> {
+  private async readEnv(purpose: "session" | "fcc" = "session"): Promise<LaunchEnv> {
     const { platform } = this.options;
     const env = this.options.env();
     if (platform === "win32") {
@@ -354,7 +471,11 @@ export class Launcher {
     const current = (env.PATH ?? "").split(":");
     const login = await readLoginShell(env.SHELL || SHELL_FALLBACK, LOGIN_SHELL_TIMEOUT_MS);
     if (login.ok) return { dirs: mergePath(login.dirs, fixed, current), lang: login.lang, origin: "login-shell", reason: null };
-    this.onFallback(login.reason(this.currentTexts()));
+    if (purpose === "fcc" && this.env) {
+      const dirs = await this.pathDirs();
+      return { ...await this.env, dirs: mergePath(dirs, fixed, current) };
+    }
+    if (purpose === "session") this.onFallback(login.reason(this.currentTexts()));
     return { dirs: mergePath([], fixed, current), lang: null, origin: "fest", reason: login.reason };
   }
 }

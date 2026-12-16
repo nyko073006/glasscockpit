@@ -1,7 +1,7 @@
 /**
  * Sitzungsdatei (Abend 18): `statusline/statusline-command.sh` schreibt je Claude-Sitzung
  * `~/.claude/cockpit/sessions/<session_id>.json`:
- * `{ session_id, written_at, context_tokens, used_percentage, model }`, seit 43e zusätzlich `api_ms` und `api_at` (für die Statuszeile, hier nicht gelesen).
+ * `{ session_id, written_at, context_tokens, used_percentage, model, effort? }`, seit 43e zusätzlich `api_ms` und `api_at` (für die Statuszeile, hier nicht gelesen).
  * `written_at` sind ganze Unix-Sekunden, wie in usage.json und tokens-today.json.
  * Rein: kein Dateizugriff, kein obsidian/electron/node-pty.
  */
@@ -11,6 +11,7 @@ export interface SessionFile {
   contextTokens: number;
   usedPercentage: number;
   model: string;
+  effort?: string;
   /** Unix-Sekunden */
   writtenAt: number;
 }
@@ -41,6 +42,7 @@ export function parseSessionFile(text: string): SessionFile | null {
     contextTokens: o.context_tokens,
     usedPercentage: o.used_percentage,
     model: o.model,
+    ...(typeof o.effort === "string" && /^[A-Za-z0-9_-]{1,16}$/.test(o.effort) ? { effort: o.effort } : {}),
     writtenAt: o.written_at,
   };
 }

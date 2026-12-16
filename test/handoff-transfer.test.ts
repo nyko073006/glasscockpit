@@ -16,6 +16,16 @@ function speicher() {
 }
 
 describe("Sitzungsübergabe", () => {
+  it("lädt nur Übergabeziele mit einer Anbieterkennung", () => {
+    const eintrag = (targetKind: string) => ({
+      sourceId: "quelle", requestId: targetKind, startedDay: TAG, status: "ready",
+      targetKind, targetCwd: ORDNER, handoffPath: PFAD, nextTaskHash: "a".repeat(64),
+    });
+    const handoffTransfers = ["claude", "agent", "codex", "shell", "command", "constructor"].map(eintrag);
+    const { data } = parseDataText(JSON.stringify({ ...emptyData(), handoffTransfers }));
+    expect(data.handoffTransfers).toEqual([eintrag("claude"), eintrag("codex")]);
+  });
+
   it("reserviert nach zwei Abschlüssen genau ein Ziel und verwirft Quittungen aus der Nachbarsitzung", async () => {
     const store = speicher().laden();
     expect(store).toHaveProperty("handoffs");

@@ -98,7 +98,7 @@ describe("Nichts hängt: Aufräumen", () => {
     expect(bridge).toMatch(/if \(!this\.deps\.settings\(\)\.ideDiff\) this\.diff\.closeAll\(\);/);
   });
   it("Verbindung zu: der Server meldet sie, die Brücke räumt ihre Diffs weg", () => {
-    expect(bridge).toMatch(/onClientClose: \(clientId\) => this\.diff\.closeClient\(clientId\)/);
+    expect(bridge).toMatch(/onClientClose: \(clientId\) => \{\s*this\.bindings\.delete\(clientId\);\s*this\.diff\.closeClient\(clientId\)/);
     const server = read("src/host/ide-server.ts");
     expect(server.match(/this\.clientClosed\(/g)?.length).toBe(2);
   });
@@ -130,7 +130,10 @@ describe("Ansicht und Aufmerksamkeit", () => {
     expect(tabs).toMatch(/this\.existing\(req\) \?\? this\.app\.workspace\.getLeaf\("tab"\)/);
   });
   it("ein neuer Diff markiert die Sitzung als Frage (Zuordnung über die pid, wie bei at_mentioned)", () => {
-    expect(bridge).toMatch(/sessionForClient\(client, this\.deps\.sessions\(\), this\.parentOf\)/);
+    expect(bridge).toContain("const sessions = this.deps.sessions()");
+    expect(bridge).toContain("sessionForClient(client, sessions, this.parentOf)");
+    expect(bridge).toContain("this.bindings.set(client.id, { session: session.id, pid, provider: provider.id })");
+    expect(bridge).toMatch(/this\.bindings\.get\(client\.id\)\?\.session;\s*if \(session\) this\.deps\.attention\(session\)/);
     expect(read("src/host/ide-diff.ts")).toMatch(/deps\.attention\(req\.clientId\)/);
     expect(read("src/main.ts")).toMatch(/attention: \(id\) => this\.viewsOf\(id\)\[0\]\?\.signalAttention\("question"\)/);
     expect(read("src/host/terminal-view.ts")).toMatch(/signalAttention\(signal: AttentionSignal\): void \{\s*if \(this\.sessionId && isClaudeLike\(this\.deps\.record\(this\.sessionId\)\?\.kind\)\) this\.onAttention\(signal\);/);

@@ -324,6 +324,33 @@ function fakeFs(files: Record<string, { text: string; mtime: Date }>) {
 }
 
 describe("TranscriptScanner", () => {
+  const fcc = { kind: "fcc-proxy" as const, id: crypto.randomUUID(), claudeSessionId: crypto.randomUUID(),
+    name: "FCC", cwd: "/p", createdAt: "" };
+
+  it("zählt von Claude 100 und FCC 500 nur die 100 Claude-Tokens", async () => {
+    const claude = { ...fcc, kind: "claude" as const, id: crypto.randomUUID(), claudeSessionId: crypto.randomUUID() };
+    const path = `p/${claude.claudeSessionId}.jsonl`;
+    const { fs, reads } = fakeFs({
+      [path]: { text: antwort("claude", 100, HEUTE_9) + "\n", mtime: HEUTE_9 },
+      [`p/${fcc.claudeSessionId}.jsonl`]: { text: antwort("fcc", 500, HEUTE_9) + "\n", mtime: HEUTE_9 },
+    });
+    const scanner = new TranscriptScanner(fs);
+    expect((await scanner.scan(NOW, [claude, fcc])).tokens).toBe(100);
+    expect(reads.map(([p]) => p)).toEqual([path]);
+  });
+
+  it("entfernt nachträglich erkannte FCC-Unterordner aus dem Zähler und merkt sich frühere IDs", async () => {
+    const { fs, reads } = fakeFs({
+      [`p/${fcc.id}/subagents/a.jsonl`]: { text: antwort("sub", 30, HEUTE_9) + "\n", mtime: HEUTE_9 },
+      [`p\\${fcc.id}\\workflows\\b.jsonl`]: { text: antwort("wf", 20, HEUTE_9) + "\n", mtime: HEUTE_9 },
+    });
+    const scanner = new TranscriptScanner(fs);
+    expect((await scanner.scan(NOW)).tokens).toBe(50);
+    expect((await scanner.scan(NOW, [{ ...fcc, claudeSessionId: undefined }])).lines).toBe(0);
+    expect((await scanner.scan(NOW, [fcc])).tokens).toBe(0);
+    expect(reads).toHaveLength(2);
+  });
+
   it("mehrere Dateien, nur heute geänderte werden gelesen, Antworten über Dateien entdoppelt", async () => {
     const { fs, reads } = fakeFs({
       "a.jsonl": { text: `${antwort("m1", 100, HEUTE_9)}\n${antwort("m2", 20, HEUTE_9)}\n`, mtime: HEUTE_9 },

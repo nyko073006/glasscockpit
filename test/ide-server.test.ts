@@ -1,6 +1,9 @@
 // Integrationstest der IDE-Brücke: echter ws-Client gegen den echten Server, Lockfile in einem Temp-Ordner (nie ~/.claude/ide).
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { EventEmitter } from "node:events";
+import { ideAllowed } from "../src/core/fcc-access";
+import { sessionForClient } from "../src/core/ide-clients";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import WebSocket from "ws";
@@ -37,6 +40,7 @@ function make(over: Partial<ConstructorParameters<typeof IdeServer>[0]> = {}): I
     workspaceFolders: () => [VAULT],
     vaultBase: () => VAULT,
     handlers: handlers(),
+    allowClient: () => true,
     pid: process.pid,
     isPidAlive: pidAlive,
     newToken: () => TOKEN,
@@ -90,6 +94,141 @@ afterEach(async () => {
   for (const s of sockets) s.terminate();
   await server.stop();
   rmSync(dir, { recursive: true, force: true });
+});
+
+// Durchläuft den echten Empfang und Versand nach dem Upgrade, auch ohne Socket-Rechte.
+function connected() {
+  const messages: any[] = [];
+  const ws = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN, terminate: () => {},
+    send: (text: string) => messages.push(JSON.parse(text)),
+  });
+  server["accept"](ws as unknown as WebSocket);
+  const id = server.clients().at(-1)!.id;
+  const receive = (msg: object) => ws.emit("message", Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...msg })), false);
+  const identify = (pid: number) => receive({ method: "ide_connected", params: { pid } });
+  return { id, messages, receive, identify };
+}
+
+describe("IDE-Freigabe pro Verbindung", () => {
+  const selection = { text: "Auswahl" };
+  const read = { id: 2, method: "tools/call", params: { name: "getCurrentSelection", arguments: {} } };
+  const diff = { id: 3, method: "tools/call", params: { name: "openDiff", arguments: {
+    old_file_path: "/r/a.txt", new_file_path: "/r/a.txt", new_file_contents: "neu", tab_name: "t1",
+  } } };
+  function setup() {
+    const settings = { ideBridge: true, fccIdeBridge: false };
+    const sessions = [{ id: "claude", pid: 10 }, { id: "fcc-proxy", pid: 20 }] as const;
+    const editor = vi.fn(() => textResult("Inhalt"));
+    const openDiff = vi.fn(async () => textResult("DIFF_REJECTED"));
+    server = make({
+      allowClient: client => {
+        const id = sessionForClient(client, sessions, () => null);
+        const provider = sessions.find(s => s.id === id);
+        return !!provider && ideAllowed({ id: provider.id, ide: true }, settings);
+      },
+      handlers: { ...handlers(), getCurrentSelection: editor, diff: {
+        openDiff, closeTab: () => textResult("TAB_CLOSED"), closeAllDiffTabs: () => textResult("CLOSED_0_DIFF_TABS"),
+      } },
+      diffEnabled: () => true,
+    });
+    return { settings, editor, openDiff };
+  }
+
+  it.each(["vor", "nach"])("liefert tools/list %s ide_connected und sperrt tools/call bis zur Freigabe", async order => {
+    const { editor } = setup();
+    const client = connected();
+    client.receive(read);
+    expect(client.messages[0]).toMatchObject({ error: { code: -32600 } });
+    expect(editor).not.toHaveBeenCalled();
+    if (order === "nach") client.identify(10);
+    client.receive({ id: 4, method: "tools/list" });
+    await vi.waitFor(() => expect(client.messages).toHaveLength(2));
+    expect(client.messages[1]).toMatchObject({ result: { tools: expect.arrayContaining([
+      expect.objectContaining({ name: "getCurrentSelection" }), expect.objectContaining({ name: "openDiff" }),
+    ]) } });
+    if (order === "vor") client.identify(10);
+    client.receive(read);
+    await vi.waitFor(() => expect(client.messages[2]).toMatchObject({ result: textResult("Inhalt") }));
+    expect(editor).toHaveBeenCalledOnce();
+  });
+
+  it("sendet nur an Claude, gesperrtes FCC hat keinen Editor- oder Diff-Zugriff", () => {
+    const { editor, openDiff } = setup();
+    const claude = connected(), fcc = connected();
+    claude.identify(10);
+    fcc.identify(20);
+    expect(server.broadcast("selection_changed", selection)).toBe(1);
+    expect(claude.messages).toHaveLength(1);
+    expect(fcc.messages).toHaveLength(0);
+    expect(server.send(fcc.id, "at_mentioned", selection)).toBe(false);
+    fcc.receive(read);
+    fcc.receive(diff);
+    expect(editor).not.toHaveBeenCalled();
+    expect(openDiff).not.toHaveBeenCalled();
+  });
+
+  it("erlaubt initialize vor der PID, aber keinen Inhalt, auch bei unbekannter PID", async () => {
+    const { editor } = setup();
+    const client = connected();
+    client.receive({ id: 1, method: "initialize" });
+    await vi.waitFor(() => expect(client.messages[0]?.result.serverInfo.name).toBe("Glasscockpit"));
+    expect(server.broadcast("selection_changed", selection)).toBe(0);
+    client.receive(read);
+    client.identify(30);
+    client.receive(read);
+    expect(editor).not.toHaveBeenCalled();
+    expect(server.send(client.id, "at_mentioned", selection)).toBe(false);
+  });
+
+  it("meldet den Proben nur die datumsförmige Protokollversion und bekannte Diff-Namen", async () => {
+    const lines: string[] = [];
+    server = make({ trace: (_, text) => lines.push(text) });
+    const client = connected();
+    client.receive({ id: 1, method: "initialize", params: { protocolVersion: "2030-01-01" } });
+    client.receive({ id: "Fremd-ID", method: "initialize", params: { protocolVersion: "Fremd-Version" } });
+    client.receive(diff);
+    client.receive({ id: 4, method: "tools/call", params: { name: "Fremd-Werkzeug" } });
+    await vi.waitFor(() => expect(client.messages).toHaveLength(4));
+    expect(lines.join(" ")).not.toMatch(/Fremd|neu|a\.txt|tab_name/);
+    expect(lines).toContainEqual(expect.stringContaining('"protocolVersion":"2030-01-01"'));
+    expect(lines).toContainEqual(expect.stringContaining('"name":"openDiff"'));
+  });
+
+  it("auch die Diagnose erhält weder Auswahlen noch Werkzeugargumente oder Editorantworten", async () => {
+    const lines: string[] = [];
+    server = make({
+      trace: (_, text) => lines.push(text),
+      handlers: { ...handlers(), getCurrentSelection: () => textResult("Editorinhalt") },
+    });
+    const client = connected();
+    client.identify(10);
+    server.broadcast("selection_changed", selection);
+    client.receive({ ...read, params: { ...read.params, arguments: { text: "Argumentinhalt" } } });
+    await vi.waitFor(() => expect(client.messages).toHaveLength(2));
+    expect(lines.join(" ")).not.toMatch(/Auswahl|Editorinhalt|Argumentinhalt/);
+  });
+
+  it("prüft erneut vor der Antwort und sperrt laufendes FCC auch nach einer zweiten PID-Meldung", async () => {
+    const { settings, editor, openDiff } = setup();
+    const client = connected();
+    client.identify(20);
+    settings.fccIdeBridge = true;
+    expect(server.send(client.id, "at_mentioned", selection)).toBe(true);
+    expect(server.broadcast("selection_changed", selection)).toBe(1);
+    client.receive(read);
+    client.receive(diff);
+    expect(editor).toHaveBeenCalledOnce();
+    expect(openDiff).toHaveBeenCalledOnce();
+    settings.fccIdeBridge = false;
+    client.identify(10);
+    expect(server.broadcast("selection_changed", selection)).toBe(0);
+    expect(server.send(client.id, "at_mentioned", selection)).toBe(false);
+    client.receive(read);
+    expect(editor).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(client.messages.filter(m => m.error)).toHaveLength(3));
+    expect(JSON.stringify(client.messages)).not.toContain("Inhalt");
+  });
 });
 
 describe("Start und Lockfile", () => {

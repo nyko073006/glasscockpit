@@ -2,7 +2,11 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { emptyStatus } from "../src/core/provider-status";
+import type { SessionRecord } from "../src/core/session-model";
+import { CodexUsageReader } from "../src/host/codex-usage";
+import { ProviderStatusSource } from "../src/host/provider-status";
 import { codexHookArgs, CODEX_SIGNAL_PATH } from "../src/core/codex-signal";
 import { CodexSignalFile } from "../src/host/codex-signal-file";
 import { ON_WINDOWS } from "./helpers/platform";
@@ -105,4 +109,43 @@ describe.skipIf(ON_WINDOWS)("Codex-Signaldatei", () => {
       expect(file.read()).toEqual([]);
     });
   });
+});
+
+it("verwirft verspätete Messungen nach SessionStart, /new und Entfernen der UUID je Tab", async () => {
+  const tab = (id: string, codexSessionId?: string): SessionRecord =>
+    ({ id, kind: "codex", name: id, cwd: "gleich", createdAt: "", codexSessionId });
+  const first = tab("eins", ID), other = tab("zwei", NEXT);
+  let current = first;
+  const source = new ProviderStatusSource({
+    sessionDir: "", usagePath: null, codexRoot: "",
+    record: id => id === first.id ? current : other,
+  });
+  const read = vi.spyOn(CodexUsageReader.prototype, "read").mockImplementation(async id =>
+    ({ ...emptyStatus(id), observedAt: 1, tokens: id === ID ? 25840 : 51680 }));
+  try {
+    const pending = source.read(first, 0);
+    const parallel = source.read(other, 0);
+    source.forget(first);
+    current = tab("eins", NEXT);
+    expect((await source.read(current, 0)).tokens).toBe(51680);
+    expect((await pending).tokens).toBeNull();
+    expect((await parallel).tokens).toBe(51680);
+    read.mockResolvedValueOnce({ ...emptyStatus(ID), observedAt: 1, tokens: 25840 });
+    expect((await source.read(current, 0)).tokens).toBeNull();
+    expect((await source.read(first, 0)).tokens).toBeNull();
+    const beforeResume = source.read(current, 0);
+    source.forget(current);
+    expect((await source.read(current, 0)).tokens).toBe(51680);
+    expect((await beforeResume).tokens).toBeNull();
+    const beforeClear = source.read(current, 0);
+    current = tab("eins");
+    expect((await beforeClear).tokens).toBeNull();
+    expect(await source.read(current, 0)).toEqual(emptyStatus(null));
+    const last = source.read(other, 0);
+    source.dispose();
+    expect((await last).tokens).toBeNull();
+  } finally {
+    read.mockRestore();
+    source.dispose();
+  }
 });

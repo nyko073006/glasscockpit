@@ -19,6 +19,21 @@ function setup(initial: SessionRecord[] = []) {
   return { store, saves, timers };
 }
 
+it("FCC speichert nur bestätigte Ordner einzeln und ohne Duplikate in Schema 1", async () => {
+  const { store, saves, timers } = setup();
+  expect(store.fccFolderConfirmed("/vault")).toBe(false);
+  store.confirmFccFolder("/vault");
+  store.confirmFccFolder("/vault");
+  await store.flush();
+  expect(saves[0]?.fccConfirmedFolders).toEqual(["/vault"]);
+  const parsed = parseData(JSON.parse(JSON.stringify(saves[0])));
+  expect(parsed.reason).toBeNull();
+  const loaded = new SessionStore(parsed.data, async () => {}, timers);
+  expect(loaded.fccFolderConfirmed("/vault")).toBe(true);
+  expect(loaded.fccFolderConfirmed("/home")).toBe(false);
+  expect(parseData({ ...saves[0], fccConfirmedFolders: [true, "", "/home", "/home"] }).data.fccConfirmedFolders).toEqual(["/home"]);
+});
+
 describe("Sprachabhängige Inhaltsvorgaben", () => {
   it("wechselt beide eingebauten Fassungen und behält eigene Werte und Speicherdaten", async () => {
     const { store, saves } = setup();
@@ -633,9 +648,14 @@ describe("SessionStore: Aufgaben-Stand der Karte „Heute“ (Nachtrag 44e)", ()
 it("übernimmt Codex-Wechsel nur für einen Codex-Eintrag und speichert das Zurücksetzen", async () => {
   const first = "00335600-1111-2222-3333-0123456789ab";
   const next = "00335600-1111-2222-3333-0123456789ac";
-  const { store, saves } = setup([rec("claude"), { ...rec("codex"), kind: "codex" }]);
+  const { store, saves } = setup([
+    rec("claude"), { ...rec("codex"), kind: "codex" }, { ...rec("agent"), kind: "agent" },
+    { ...rec("shell"), kind: "shell" }, { ...rec("command"), kind: "command", commandName: "Demo", commandLine: "demo" },
+  ]);
   expect(store.setCodexSessionId("codex", first)).toBe(true);
-  expect(store.setCodexSessionId("claude", next)).toBe(false);
+  for (const id of ["claude", "agent", "shell", "command", "unbekannt"]) {
+    expect(store.setCodexSessionId(id, next)).toBe(false);
+  }
   expect(store.setCodexSessionId("codex", "ungültig")).toBe(false);
   expect(store.setCodexSessionId("codex", next)).toBe(true);
   expect(store.get("codex")?.codexSessionId).toBe(next);
@@ -711,4 +731,18 @@ describe("SessionStore: ausgelöste automatische Übergabe (Abend 54, Task 3)", 
     await store.flush();
     expect(Object.keys(saves[saves.length - 1].autoHandoffs ?? {})).toEqual(["s1"]);
   });
+});
+
+it("bindet die FCC-Einrichtung auch nach dem Laden an Commit und Port", async () => {
+  const { store, timers, saves } = setup();
+  const pin = "a".repeat(40);
+  expect(store.fccReady(pin, 8082)).toBe(false);
+  store.markFccReady(pin, 8082);
+  await store.flush();
+  expect(saves[0].fccSetup).toStrictEqual({ commit: pin, port: 8082 });
+  const loaded = new SessionStore(parseData(saves[0]).data, async () => {}, timers);
+  expect(loaded.fccReady(pin, 8082)).toBe(true);
+  expect(loaded.fccReady(pin, 8083)).toBe(false);
+  expect(loaded.fccReady("b".repeat(40), 8082)).toBe(false);
+  expect(parseData({ ...saves[0], fccSetup: { commit: pin, port: -1 } }).data.fccSetup).toBeUndefined();
 });

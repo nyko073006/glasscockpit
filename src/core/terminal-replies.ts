@@ -66,32 +66,53 @@ export function stripTerminalReplies(data: string): string {
   return ergebnis;
 }
 
+const DRUCKBAR = /[\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}]/u;
+
 /**
- * Ob die Eingabezeile leer ist. Sauber heißt: Die letzte echte Eingabe endete auf Enter (`\r` ohne direkt davor
- * stehendes ESC; `ESC \r` und Shift+Enter `\n` sind Zeilenumbrüche in der Eingabe, kein Absenden).
+ * Enter und einzelnes Strg+C leeren die Zeile. `ESC \r` und Shift+Enter `\n` sind Zeilenumbrüche.
  */
 export class InputState {
-  private sauber = true;
+  // null bedeutet unbekannte Zeilenlänge. Backspace darf dann keinen Entwurf freigeben.
+  private zaehler: number | null = 0;
 
   /** Meldet einen Block aus xterm onData; true, wenn nach dem Entfernen der Antworten etwas Echtes übrig blieb. */
   userInput(data: string): boolean {
     const echt = stripTerminalReplies(data);
     if (echt.length === 0) return false;
-    this.sauber = echt.endsWith("\r") && !echt.endsWith("\x1b\r");
+    // Nach Esc können im Vim-Modus Befehle folgen. Die Länge eines Entwurfs ist dann unbekannt.
+    if (echt === ESC) {
+      if (this.zaehler !== null && this.zaehler > 0) this.zaehler = null;
+      return true;
+    }
+    if (echt === "\x1b[Z") return true;
+    if (echt === "\x03" || (echt.endsWith("\r") && !echt.endsWith("\x1b\r"))) {
+      this.zaehler = 0;
+    } else if (this.zaehler !== null) {
+      for (const zeichen of echt) {
+        if (zeichen === "\x7f" || zeichen === "\b") {
+          this.zaehler = Math.max(0, this.zaehler - 1);
+        } else if (DRUCKBAR.test(zeichen)) {
+          this.zaehler++;
+        } else {
+          this.zaehler = null;
+          break;
+        }
+      }
+    }
     return true;
   }
 
   /** Das Plugin hat Text in die Eingabe geschrieben, ohne abzusenden. */
   pluginInsert(): void {
-    this.sauber = false;
+    this.zaehler = null;
   }
 
   /** Das Plugin hat abgesendet. */
   pluginSend(): void {
-    this.sauber = true;
+    this.zaehler = 0;
   }
 
   clean(): boolean {
-    return this.sauber;
+    return this.zaehler === 0;
   }
 }

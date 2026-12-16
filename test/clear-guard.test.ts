@@ -70,14 +70,30 @@ describe("guardedClearInsert", () => {
     expect(frei.insert).toHaveBeenCalledTimes(1);
   });
 
-  it("d) rot: Rückfrage mit den Lücken, Einfügen erst nach onYes", async () => {
-    const d = deps({ check: vi.fn(async () => rot) });
-    await guardedClearInsert(d);
+  it("d) rot: bis zur Antwort gesperrt, Einfügen erst nach Zustimmung", async () => {
+    let answer!: (yes: boolean) => void;
+    const d = deps({ check: vi.fn(async () => rot), confirm: vi.fn(() => new Promise<boolean>(resolve => { answer = resolve; })) });
+    const state = { busy: false };
+    const pending = guardedClearInsert(d, state);
+    await Promise.resolve();
+    expect(state.busy).toBe(true);
+    d.enabled = () => false;
+    await guardedClearInsert(d, state);
     expect(d.confirm).toHaveBeenCalledTimes(1);
     expect(d.confirm.mock.calls[0][0]).toEqual(["Handoff fehlt", "Git offen"]);
     expect(d.insert).not.toHaveBeenCalled();
-    d.confirm.mock.calls[0][1]();
+    answer(true);
+    await pending;
+    expect(state.busy).toBe(false);
     expect(d.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it("Abbruch löst die Sperre ohne Einfügen", async () => {
+    const d = deps({ check: async () => rot, confirm: vi.fn(async () => false) });
+    const state = { busy: false };
+    await guardedClearInsert(d, state);
+    expect(d.insert).not.toHaveBeenCalled();
+    expect(state.busy).toBe(false);
   });
 
   it("e) grün und grau (und null): einfügen ohne Rückfrage", async () => {

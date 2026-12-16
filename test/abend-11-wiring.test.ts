@@ -58,10 +58,10 @@ describe("Abend 11: Verdrahtung", () => {
 
   it("Limit-Platz: jeder Fehlweg in planFor gibt ihn frei, der Erfolgsweg reicht ihn an die View weiter", () => {
     const main = src("src/main.ts");
-    const body = main.slice(main.indexOf("this.slots.reserve("), main.indexOf("release: reservation.release"));
+    const body = main.slice(main.indexOf("this.slots.reserve("), main.indexOf("private async transferConfig("));
     expect(body).toMatch(/catch \(fehler\) \{\s*reservation\.release\(\);/);
     expect(body).toMatch(/if \(!plan\.ok\) \{\s*reservation\.release\(\);/);
-    expect(main).toMatch(/return \{ \.\.\.plan, release: reservation\.release \}/);
+    expect(body).toMatch(/return \{ \.\.\.plan, release: \(\) => \{\s*reservation\.release\(\);\s*release\(\);\s*void fcc\?\.finish\(false\)/);
   });
 
   it("Neu starten setzt die Startart restart samt fresh, bevor die Views neu anhängen", () => {

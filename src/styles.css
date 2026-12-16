@@ -11,7 +11,7 @@
   flex-direction: column;
 }
 
-/* Füllt den Platz über der Codeblock-Leiste und bemaßt den absolut positionierten Host. */
+/* Füllt den Platz zwischen den Leisten und bemaßt den absolut positionierten Host. */
 .cockpit-terminal-body {
   position: relative;
   flex: 1 1 auto;
@@ -64,6 +64,92 @@
 .cockpit-terminal-host {
   position: absolute;
   inset: 0;
+}
+
+.cockpit-provider-help {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  line-height: var(--line-height-normal);
+}
+
+.cockpit-fcc-setup pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  padding: var(--size-4-3);
+  background: var(--background-secondary);
+  border-radius: var(--radius-s);
+}
+
+.cockpit-provider-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  border-top: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+}
+
+.cockpit-provider-footer:empty {
+  display: none;
+}
+
+.cockpit-provider-footer > [data-part] {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cockpit-provider-footer [data-badge] {
+  padding: 2px 6px;
+  border-radius: var(--radius-s);
+  font-weight: var(--font-semibold);
+  color: #17212b;
+}
+
+.cockpit-provider-footer [data-badge="orange"] { background: #ffad73; }
+.cockpit-provider-footer [data-badge="blue"] { background: #94d8ff; }
+.cockpit-provider-footer [data-badge="green"] { background: #8cdda4; }
+
+.cockpit-provider-footer progress {
+  width: 52px;
+  height: 6px;
+  margin: 0;
+  accent-color: var(--interactive-accent);
+}
+
+.cockpit-provider-footer button {
+  height: auto;
+  padding: 3px 8px;
+  font-size: inherit;
+}
+
+.cockpit-provider-footer [data-level="warn"],
+.cockpit-provider-footer [data-level="handoff"],
+.cockpit-provider-footer [data-signal="question"] {
+  border-bottom: 2px solid var(--color-orange);
+  font-weight: var(--font-semibold);
+}
+
+.cockpit-provider-footer [data-level="handoff"] {
+  border-color: var(--color-red);
+}
+
+.cockpit-provider-footer [aria-disabled="true"] {
+  color: var(--text-muted);
+  background: var(--background-secondary);
+  box-shadow: none;
+  cursor: help;
+  pointer-events: auto;
 }
 
 .cockpit-rename-input {

@@ -3,6 +3,7 @@ import type { Texts } from "./texts/en";
 import { asError } from "./as-error";
 import { HandoffTransfer, type CommitHandoff, type HandoffRecord } from "./handoff-transfer";
 import { SAVE_DEBOUNCE_MS, TODAY_DONE_MAX } from "./constants";
+import { providerFor } from "./providers";
 import {
   addSession, pruneUnused, removeSession, renameSession, setClaudeId, isUuid,
   type AutoHandoffFired, type BriefingDone, type Change, type CockpitData, type DashboardMemo, type ReminderDone, type RemindersDone, type SessionRecord, type TasksDone,
@@ -29,6 +30,8 @@ export class SessionStore {
   private remindersState: RemindersDone | null;
   private tasksState: TasksDone | null;
   private handoffRecords: HandoffRecord[];
+  private fccSetup: CockpitData["fccSetup"];
+  private readonly fccFolders: Set<string>;
   private autoFired: Record<string, AutoHandoffFired>;
   private reservingTarget: string | null = null;
   readonly handoffs: HandoffTransfer;
@@ -56,6 +59,8 @@ export class SessionStore {
     hostLanguage: () => string = () => "de",
   ) {
     this.handoffRecords = (initial.handoffTransfers ?? []).map((record) => ({ ...record }));
+    this.fccSetup = initial.fccSetup;
+    this.fccFolders = new Set(initial.fccConfirmedFolders);
     this.handoffs = new HandoffTransfer(
       () => this.handoffRecords, (transition) => this.commitHandoff(transition), (id) => this.get(id) !== null,
     );
@@ -73,6 +78,22 @@ export class SessionStore {
     this.briefingState = initial.briefingDone === null ? null : { date: initial.briefingDone.date, keys: [...initial.briefingDone.keys] };
     this.remindersState = initial.remindersDone === null ? null : { date: initial.remindersDone.date, items: initial.remindersDone.items.map((i) => ({ ...i })) };
     this.tasksState = initial.tasksDone === null ? null : { date: initial.tasksDone.date, keys: [...initial.tasksDone.keys] };
+  }
+
+  fccReady(commit: string, port: number): boolean {
+    return this.fccSetup?.commit === commit && this.fccSetup.port === port;
+  }
+  markFccReady(commit: string, port: number): void {
+    if (this.fccReady(commit, port)) return;
+    this.fccSetup = { commit, port };
+    this.schedule();
+  }
+
+  fccFolderConfirmed(path: string): boolean { return this.fccFolders.has(path); }
+  confirmFccFolder(path: string): void {
+    if (this.fccFolders.has(path)) return;
+    this.fccFolders.add(path);
+    this.schedule();
   }
 
   recentSkills(): string[] { return [...this.recents]; }
@@ -181,7 +202,7 @@ export class SessionStore {
 
   setCodexSessionId(id: string, codexId: string | null): boolean {
     const record = this.get(id);
-    if (record?.kind !== "codex" || (codexId !== null && !isUuid(codexId))) return false;
+    if (!record || providerFor(record.kind)?.status !== "codex-rollout" || (codexId !== null && !isUuid(codexId))) return false;
     const { codexSessionId, ...rest } = record;
     if ((codexSessionId ?? null) === codexId) return true;
     const updated = codexId === null ? rest : { ...rest, codexSessionId: codexId };
@@ -324,6 +345,8 @@ export class SessionStore {
       tasksDone: this.tasksState === null ? null : { date: this.tasksState.date, keys: [...this.tasksState.keys] },
       ...(Object.keys(this.autoFired).length > 0 ? { autoHandoffs: Object.fromEntries(Object.entries(this.autoFired).map(([id, e]) => [id, { ...e }])) } : {}),
       ...(handoffTransfers.length > 0 ? { handoffTransfers: handoffTransfers.map((record) => ({ ...record })) } : {}),
+      ...(this.fccSetup ? { fccSetup: { ...this.fccSetup } } : {}),
+      ...(this.fccFolders.size > 0 ? { fccConfirmedFolders: [...this.fccFolders] } : {}),
     };
     let result: Promise<void>;
     try {

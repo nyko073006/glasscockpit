@@ -10,6 +10,9 @@
 # Nachtrag 44a: ein abgelaufenes 5h-Fenster, nach dessen Reset die Woche beobachtet wurde, zeigt die Anzeige nicht mehr (usage.json bleibt, wie sie ist).
 # Nachtrag 44c: Effort hinter dem Modell; der Tempo-Hinweis nennt keine Hebel mehr, nur noch "zu schnell".
 
+# Ab Version 1 bleiben FCC-Sitzungen und Claude-Kontodaten getrennt.
+GLASSCOCKPIT_STATUSLINE_VERSION=1
+
 # Schwellen
 PCT_YELLOW=70          # Ampel: ab hier gelb
 PCT_RED=90             # Ampel: ab hier rot
@@ -75,19 +78,30 @@ kopf_rl=${kopf%% *}
 sid=${kopf#* }
 case "$sid" in *[!0-9a-fA-F-]*) sid="" ;; esac
 
-# Kontext je Sitzung (Abend 18) fuers Glasscockpit: <COCKPIT_DIR>/sessions/<session_id>.json
-# { session_id, written_at (Unix-Sekunden wie usage.json), context_tokens, used_percentage, model, api_ms, api_at }.
+# Kontext je Sitzung (Abend 18) fuers Glasscockpit: <sdir>/<session_id>.json
+# { session_id, written_at (Unix-Sekunden wie usage.json), context_tokens, used_percentage, model, effort?, api_ms, api_at }.
 # context_tokens ist derselbe Wert wie in der Statuszeile (input + cache_creation + cache_read).
 # api_ms ist der Merker (keine Zahl: null), api_at die Beobachtungszeit nach der Regel oben (ganze Unix-Sekunden
 # oder null; Nachtrag 43e). Von der vorigen Datei hoechstens 4096 Byte: Eine aufgeblaehte Datei sprengte sonst
 # bei jedem Lauf die Argumentgrenze, und die Sitzungsdatei wuerde nie mehr erneuert.
 # Nur bei einer UUID als session_id (sonst keine Datei: kein fremder Pfad ueber den Dateinamen).
 # Atomar (mktemp im selben Ordner, dann mv), kein Byte nach stdout, Fehler brechen nichts.
-sdir="$cockpit_dir/sessions"
+# Derselbe gepruefte Effort fuer Sitzungsdatei und Anzeige, sonst null.
+def_effort='def effort_level:
+  if (.effort | type) == "object" and (.effort.level | type) == "string"
+     and (.effort.level | test("\\A[A-Za-z0-9_-]{1,16}\\z"))
+  then .effort.level else null end;'
+# Auch die vorige Beobachtung muss aus dem Ordner desselben Anbieters stammen.
+cockpit_provider="${GLASSCOCKPIT_PROVIDER:-}"
+if [ "$cockpit_provider" = "fcc" ]; then
+  sdir="$cockpit_dir/fcc/sessions"
+else
+  sdir="$cockpit_dir/sessions"
+fi
 sess_old=""
 if [ -n "$sid" ]; then sess_old=$(head -c 4096 "$sdir/$sid.json" 2>/dev/null); fi
 sess=$(echo "$input" | jq -c --argjson now "$now" --arg uuid "$uuid_re" --arg old "$sess_old" \
-  --argjson obs_slack "$OBS_SLACK" "$def_gilt"'
+  --argjson obs_slack "$OBS_SLACK" "$def_gilt$def_effort"'
   (.session_id // null) as $id
   | select(($id | type) == "string" and ($id | test($uuid)))
   | (.context_window.current_usage // {}) as $u
@@ -105,7 +119,8 @@ sess=$(echo "$input" | jq -c --argjson now "$now" --arg uuid "$uuid_re" --arg ol
                 # Nicht frueher als der vorige Stempel, weil Claude Code aeltere Header-Staende verwirft (isStaleObservation, 2.1.312); der gezeigte Stand einer Sitzung wird nie aelter
                 (($now - (($m - $v.api_ms) / 1000 | floor)) as $t | if $v_at != null and $v_at > $t then $v_at else $t end)
               elif $m < $v.api_ms then null
-              else $v_at end)}' 2>/dev/null)
+              else $v_at end)}
+    + (effort_level as $level | if $level == null then {} else {effort: $level} end)' 2>/dev/null)
 # Die Unterschale meldet jeden Fehlerweg mit Exit ungleich 0; nur eine geschriebene Datei liefert api_at weiter
 sess_ok=""
 if [ -n "$sid" ] && [ -n "$sess" ] && (
@@ -119,7 +134,7 @@ if [ -n "$sid" ] && [ -n "$sess" ] && (
 fi
 
 merged_limits=""
-if [ "$kopf_rl" = "true" ]; then
+if [ "$cockpit_provider" != "fcc" ] && [ "$kopf_rl" = "true" ]; then
   usage_old=$(cat "$profile_cockpit/usage.json" 2>/dev/null)
   merged_limits=$(echo "$input" | jq -c --arg old "$usage_old" --arg sess "$sess_ok" --argjson slack "$WINDOW_SLACK" \
     --argjson now "$now" --argjson len5 "$WINDOW_LEN_5H" --argjson lenmax "$WINDOW_LEN_MAX" \
@@ -182,7 +197,7 @@ uses_subscription() {
     case "$flag" in ""|0|false) ;; *) return 1 ;; esac
   done
 }
-if [ -n "$sid" ] && uses_subscription; then
+if [ "$cockpit_provider" != "fcc" ] && [ -n "$sid" ] && uses_subscription; then
   quota_dir="$profile_cockpit/fable"
   if [ -f "$quota_dir/$sid.json" ]; then quota=$(head -c 2048 "$quota_dir/$sid.json" 2>/dev/null); fi
   attempt=0
@@ -215,7 +230,7 @@ echo "$input" | jq -j \
   --argjson py "$PCT_YELLOW" --argjson pr "$PCT_RED" \
   --argjson ctx_warn_std "$CTX_WARN" --argjson ctx_handoff_std "$CTX_HANDOFF" \
   --argjson margin "$TEMPO_MARGIN" --argjson five_warn "$FIVE_HOUR_WARN" \
-  --argjson stale "$TOKENS_STALE" --argjson obs_slack "$OBS_SLACK" '
+  --argjson stale "$TOKENS_STALE" --argjson obs_slack "$OBS_SLACK" "$def_effort"'
   # Jeder Code setzt vorn zurueck (0;), sonst laeuft eine Farbe in den naechsten Teil weiter
   def dim: "\u001b[0;2m";
   def rs: "\u001b[0m";
@@ -289,10 +304,7 @@ echo "$input" | jq -j \
      else "" end) as $heute
 
   # Nachtrag 44c: Effort der Sitzung hinter dem Modell, wenn Claude Code ihn liefert (effort.level, gemessen 2.1.322).
-  # Nur ein kurzes Wort aus Buchstaben, Ziffern, "_" und "-", sonst nichts (kein Steuerzeichen ins Terminal).
-  | (if (.effort | type) == "object" and (.effort.level | type) == "string"
-        and (.effort.level | test("\\A[A-Za-z0-9_-]{1,16}\\z"))
-     then " · " + .effort.level else "" end) as $effort
+  | (effort_level | if . == null then "" else " · " + . end) as $effort
 
   | (dim + "\(.model.display_name // "?")" + $effort + " │ " + $ctx + $five + $fable + $heute + rs) as $zeile1
 

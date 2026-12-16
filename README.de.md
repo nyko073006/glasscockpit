@@ -4,16 +4,16 @@
 
 ![Cockpit-Ansicht mit Beispieldaten](docs/images/cockpit.png)
 
-Glasscockpit startet [Claude Code](https://code.claude.com), [Codex](https://developers.openai.com/codex/cli) und eigene Befehle in Terminal-Tabs im Obsidian-Vault. Ein Dashboard zeigt Limits, Kontextgröße, Vault-Lage und GitHub-Suchergebnisse, wahlweise als Karten oder als Cockpit-Bild. Die Karte „Heute“ führt die Punkte des heutigen Briefings, fällige Erinnerungen aus der macOS-App Erinnerungen (wahlweise) und die Aufgabenliste in einer Liste zusammen; dort abgehakte Punkte sind auch im gerenderten Briefing abgehakt, die Briefing-Datei selbst bleibt unverändert. Das Foto oben zeigt Beispieldaten.
+Glasscockpit startet [Claude Code](https://code.claude.com), [Codex](https://developers.openai.com/codex/cli), Free Claude Code (FCC, nur macOS) und eigene Befehle in Terminal-Tabs im Obsidian-Vault. Ein Dashboard zeigt Limits, Kontextgröße, Vault-Lage und GitHub-Suchergebnisse, wahlweise als Karten oder als Cockpit-Bild. Die Karte „Heute“ führt die Punkte des heutigen Briefings, fällige Erinnerungen aus der macOS-App Erinnerungen (wahlweise) und die Aufgabenliste in einer Liste zusammen; dort abgehakte Punkte sind auch im gerenderten Briefing abgehakt, die Briefing-Datei selbst bleibt unverändert. Das Foto oben zeigt Beispieldaten.
 
 Vorbild war das Plugin Agentic OS von skaile.de; Glasscockpit ist ein eigenständiger Nachbau mit eigenem Code.
 
 ## Funktionen
 
-- **Sitzungen als Tabs:** Claude Code, Codex, eigene Befehle und Shells direkt in Obsidian starten.
+- **Sitzungen als Tabs** mit Claude Code, Codex, FCC, eigenen Befehlen und Shells. Die gemeinsame Fußleiste zeigt Messwerte und Aktionen für den jeweiligen Chat.
 - **Dashboard:** Limits, Kontextgröße, Tokens des Tages, Karte „Heute“, Aufgaben, Vault-Lage, Briefing, Radare und GitHub-Suchen, als Karten oder als Cockpit-Bild.
 - **Handoffs fortsetzen:** Offene Übergabe-Notizen erscheinen als „Weiter“ und starten die nächste Sitzung im richtigen Repo.
-- **Meldungen:** Tab-Markierung, Ton, Banner oder Telegram, wenn Claude fertig ist oder fragt. Unter macOS stehen dieselben Meldungen nach der Hook-Freigabe auch für Codex zur Verfügung.
+- **Meldungen:** Tab-Markierung, Ton, Banner oder Telegram, wenn Claude oder FCC fertig ist oder fragt. Unter macOS stehen dieselben Meldungen nach der Hook-Freigabe auch für Codex zur Verfügung.
 - **Launcher:** Skills, Agents und Slash-Befehle per Befehlspalette, Effort für die nächste Sitzung.
 - **Terminal-Komfort und Schutz:** Pfade per Cmd+Klick (unter Windows Ctrl+Klick) öffnen und bearbeiten, `/clear` per Klick, Mindestkontrast, IDE-Brücke, ausgeschlossene Dateien für Claude gesperrt.
 
@@ -22,7 +22,7 @@ Vorbild war das Plugin Agentic OS von skaile.de; Glasscockpit ist ein eigenstän
 - macOS auf Apple Silicon (Intel-Macs sind ungetestet) oder Windows (siehe „Windows“ unten).
 - Obsidian ab 1.13 (nur Desktop).
 - Installiere die CLI, die du verwenden möchtest, und melde dich dort an. Unterstützt sind Claude Code (`claude`) und Codex (`codex`). Die Codex-Signale wurden mit CLI 0.175.0 geprüft. Eigene Befehle brauchen ihr jeweiliges Programm.
-- `jq` für die Statuszeile (optional, siehe „Erste Schritte“).
+- `jq` für die Statuszeile (optional, siehe „Erste Schritte“). FCC benötigt unter macOS Claude Code und `uv`.
 
 ## Windows
 
@@ -31,7 +31,7 @@ Windows wird neben macOS unterstützt, mit diesen Unterschieden.
 - Windows 10 ab Version 1903 (Build 18309) oder Windows 11; x64 und ARM64. Bei einem älteren Build meldet das Plugin die fehlende Version.
 - Claude Code ab 2.1.139. Die Hooks für die Alarmsignale nutzen das Feld `args`, das ältere Versionen nicht kennen.
 - Die Binärdateien: Weg B bringt sie in `native/win32-<arch>/` mit. Bei Weg A lädt „Binärdateien laden“ sie herunter (unter Windows ohne `xattr`-Schritt).
-- Noch keine Statuszeile und keine Limits. Der Schalter „Tokens für die Statuszeile schreiben“ ist gesperrt und nennt den Grund; der gespeicherte Wert bleibt, geschrieben wird unter Windows aber nichts, auch nicht bei einem vom Mac übernommenen Wert.
+- Die Fußleiste liest Claudes Kontext aus der passenden Sitzungsdatei und Kontolimits aus `usage.json`, sofern vorhanden. Das mitgelieferte Bash-Skript ist für macOS gedacht. „Tokens für die Statuszeile schreiben“ bleibt unter Windows gesperrt. Codex braucht eine bekannte Gesprächs-ID (UUID) und genau einen passenden Rollout. Windows liefert keine Codex-Hook-Signale. Die bestätigte Übergabe ist gesperrt. FCC bleibt ausgeblendet, die Einstellungen nennen den Grund.
 - Keine Sandbox: Claude Code hat dort keine, darum ist „Auch Shell-Befehle sperren (Sandbox)“ gesperrt. Ausgeschlossene Dateien sperren nur Regeln (Einstellung „Ausgeschlossene Dateien für Claude sperren“).
 - Ctrl statt Cmd (etwa „Pfade per Ctrl+Klick öffnen“); Ctrl+C kopiert nur mit Auswahl, sonst geht ^C an Claude.
 - Smart App Control kann die Terminal-Bibliothek blockieren, weil `conpty.node` nicht signiert ist. Das Plugin meldet dann eine blockierte Bibliothek.
@@ -116,23 +116,25 @@ repo: ~/Code/MeineApp
 
 Unter Einstellungen → Glasscockpit übernimmt „Sprache / Language“ die Sprache von Obsidian oder stellt Deutsch oder Englisch ein. Bestehende Vaults behalten beim ersten Upgrade Deutsch. Die Einträge der Befehlspalette wechseln beim Neuladen von Obsidian.
 
-Codex erscheint in „Neue Sitzung“, wenn Glasscockpit das Programm im PATH der Login-Shell findet. Unter „Eigene Befehle“ hinterlegst du benannte Befehlszeilen. Unter „Standardprogramm“ wählst du den bevorzugten Start. Der Tab für einen eigenen Befehl bietet ein reguläres Terminal mit Datei-Links und Bild-Paste. Er behält seine Befehlszeile auch nach Umbenennen oder Entfernen der Vorlage und führt sie bei einem Neustart erneut aus.
+Codex erscheint in „Neue Sitzung“, wenn Glasscockpit das Programm im PATH der Login-Shell findet. Unter „Eigene Befehle“ hinterlegst du benannte Befehlszeilen. Unter „Standardprogramm“ wählst du den bevorzugten Start. Der Tab für einen eigenen Befehl bietet ein reguläres Terminal mit Datei-Links und Bild-Paste. Er behält seine Befehlszeile auch nach Umbenennen oder Entfernen der Vorlage und führt sie bei einem Neustart erneut aus. „FCC (eingebaut)“ erscheint unter macOS nach erfolgreicher Einrichtung mit installiertem Claude Code. Eigene Befehle namens „fcc“ oder „FCC“ bleiben getrennte Einträge.
+
+Unter „Weitere Projektordner“ kannst du einzelne Ordner außerhalb des Projektordners ergänzen. Trenne absolute Pfade durch Semikolon. `~` steht für deinen persönlichen Ordner. Vorhandene Ordner erscheinen einmal in „Neue Sitzung“, auch bei leerem Projektordner. „Ausgeblendete Ordner“ gilt nur für dessen Unterordner. Die Repo-Ampel und die Tageszählung berücksichtigen auch Git-Repos aus der Zusatzliste. Die Liste erteilt keine Übergabefreigabe.
 
 Die wichtigsten Befehle in der Palette
 
 | Befehl | Wirkung |
 |---|---|
-| Neue Sitzung | Programm und Ordner wählen. Claude bietet offene Übergaben an. Auf dem Mac zeigt Codex auch Übergaben aus freigegebenen Projekten. |
-| Neue Claude-Sitzung, … im Home | Claude im Vault oder im Home-Ordner starten. |
-| Neue Codex-Sitzung | Ordner wählen und Codex starten. |
-| Neue Sitzung mit eigenem Befehl | Eine hinterlegte Befehlszeile und den Ordner wählen. |
-| Neue Shell | Einen Shell-Tab öffnen. |
-| Dashboard öffnen, Cockpit-Ansicht öffnen | Dashboard als Karten oder als Cockpit-Bild. |
-| Skill starten, Agent starten, Slash-Befehl einfügen | Launcher für die zuletzt aktive Sitzung. |
-| Auswahl an Claude erwähnen | Markierte Stelle der Notiz als @-Erwähnung an die Sitzung geben (braucht die IDE-Brücke). |
-| Session-ID kopieren | Die Claude-ID oder eine bekannte Codex-ID kopieren. |
-| Letzten Codeblock kopieren | Den letzten Codeblock einer Claude-Antwort kopieren. |
-| Sitzung frisch starten | Neue Claude-Unterhaltung im selben Tab, die alte bleibt erhalten. |
+| „Neue Sitzung“ | Programm und Ordner wählen. Claude und FCC bieten offene Übergaben an. Auf dem Mac zeigt Codex auch Übergaben aus freigegebenen Projekten. |
+| „Neue Claude-Sitzung“, „Neue Claude-Sitzung im Home“ | Claude im Vault oder im Home-Ordner starten. |
+| „Neue Codex-Sitzung“ | Ordner wählen und Codex starten. |
+| „Neue Sitzung mit eigenem Befehl“ | Eine hinterlegte Befehlszeile und den Ordner wählen. |
+| „Neue Shell“ | Einen Shell-Tab öffnen. |
+| „Dashboard öffnen“, „Cockpit-Ansicht öffnen“ | Dashboard als Karten oder als Cockpit-Bild. |
+| „Skill starten“, „Agent starten“, „Slash-Befehl einfügen“ | Launcher für die zuletzt aktive Sitzung. |
+| „Auswahl an Claude erwähnen“ | Markierte Stelle der Notiz als @-Erwähnung an die Sitzung geben (braucht die IDE-Brücke). |
+| „Session-ID kopieren“ | Die Claude-ID oder eine bekannte Codex-ID kopieren. |
+| „Letzten Codeblock kopieren“ | Den letzten Codeblock einer Claude-Antwort kopieren. |
+| „Sitzung frisch starten“ | Neue Claude-Unterhaltung im selben Tab, die alte bleibt erhalten. |
 
 Die meisten Vault-Einstellungen sind zu Beginn leer. Leer heißt „nicht eingerichtet“, nie Fehler. Karte oder Feld zeigen dann „aus“ oder „nicht eingerichtet“, und das Plugin liest dafür nichts:
 
@@ -146,6 +148,42 @@ Die meisten Vault-Einstellungen sind zu Beginn leer. Leer heißt „nicht einger
 | Radare | Keine Radar-Lampen. Ein Radar ist ein Name plus der Pfad zu einer JSON-Statusdatei, die du selbst schreibst. |
 
 Telegram, die Research-Suchen und die übrigen Schalter haben eigene Vorgaben. Sie stehen unter „Offenlegung“.
+
+### Fußleiste und Hilfe
+
+„Fußleiste im Terminal“ ist standardmäßig an. Unter jedem Anbieter-Tab stehen Modell, Effort, belegter Kontext in Tokens und Prozent, gemeldete Limits mit lokaler Reset-Zeit sowie Signale. Zeige auf ein ausgegrautes Feld, um den Grund zu sehen. Fehlende Messwerte erscheinen als Gedankenstrich oder Hinweis. Nach mehr als zwei Minuten ist der Kontext als veraltet markiert und löst keine Warnung aus. Nach einem Reset verschwindet der alte Prozentwert.
+
+| Anbieter | Woher kommen die Werte? | Signale |
+|---|---|---|
+| Claude Code | Das Cockpit-Statusskript schreibt je Gespräch den Kontext und für das Konto die gemeldeten 5-Stunden- und Wochenlimits. | macOS und Windows |
+| Codex | Der eindeutig zur UUID gehörende lokale Gesprächsverlauf (Rollout) liefert die letzten Eingabe-Tokens, die Fenstergröße und gemeldete Limits. Ohne Zuordnung bleiben die Werte leer. Keine Kontextwarnung. | macOS nach Hook-Freigabe |
+| FCC | Das aktuelle Skript schreibt den Kontext separat. Limits kommen nur vom FCC-Server. Die geprüfte Version liefert keine Kontingente. Dann steht dort „vom Anbieter nicht gemeldet“. | macOS wie Claude |
+
+„Clear“ fügt bei Claude und FCC `/clear` ein, „Neu“ bei Codex `/new`. Erst Enter sendet den Befehl. „Übergabe“ fordert direkt eine Fortsetzung in einem frischen Chat an. Die Aktionen gelten für den angeklickten Tab. Eine offene Rückfrage oder eine noch nicht gesendete Eingabe blockiert sie. „Vor /clear prüfen“ kann vor dem Einfügen beider Befehle auf Lücken in der Übergabe hinweisen.
+
+„?“ öffnet die lokale Hilfe ohne Modellanfrage. Fragst du im Chat „Was kann das hier?“, erhält das Modell über seine Startanweisung einen Verweis auf dieselbe, pro Sitzung aktualisierte Hilfedatei. Eine Frage im Chat geht wie andere Eingaben an den Anbieter.
+
+### FCC auf dem Mac einrichten
+
+FCC ist ein separat installiertes Programm. Das normale `claude` sendet über einen lokalen FCC-Server an die eingestellten Modellanbieter. **NVIDIA darf die an NVIDIA gesendeten Eingaben zum Training verwenden.** Prüfe vor dem Start auch die Ausweichanbieter. Gesprächsinhalte, gelesene Dateien und Übergaben können dort ankommen.
+
+1. Öffne unter Einstellungen → Glasscockpit → „FCC-Server“ den Assistenten „FCC einrichten“. „Weiter“ prüft die Installation. Fehlt `uv`, übernimm mit „Befehl kopieren“ den offiziellen Installationsbefehl von Astral, führe ihn selbst im Terminal aus und wähle „Erneut prüfen“.
+2. Fehlt FCC, installiert „FCC installieren“ über `uv` die geprüfte Version aus dem Git-Repository, Commit `276b602ff85522d0fb6560f0db8dd2867fcf0385`. Der Assistent prüft die Quelle und die gefundenen Programme. Bei einer Abweichung erscheint ein eigener Konfliktschritt. Prüfe die Liste der von `uv` verwalteten Tools. „Erneut prüfen“ ändert nichts. Glasscockpit deinstalliert nie automatisch. Falls du die vorhandene Installation entfernen möchtest, kannst du mit „Befehl kopieren“ diesen Befehl übernehmen und selbst ausführen.
+
+   ```sh
+   uv tool uninstall free-claude-code
+   ```
+
+3. „Server starten“ nutzt einen laufenden FCC-Server oder startet ihn für die Einrichtung. Öffne mit „Admin-Seite öffnen“ die lokale FCC-Seite im Browser. Gib deinen NVIDIA-Schlüssel ausschließlich dort ein, aktiviere die API-Authentifizierung und speichere die Einstellungen.
+4. „Verbindung testen“ sendet nur den festen Prüftext „Reply with exactly GLASSCOCKPIT_OK.“ über FCC an das Modell. Erst eine authentifizierte Antwort mit genau `GLASSCOCKPIT_OK` schaltet FCC für diesen Commit und Port frei. Bei einem Fehler bleibt die Ersteinrichtung offen. „Fertig“ gibt den Server frei.
+
+| Einstellung | Wirkung |
+|---|---|
+| „FCC-Port“ | Vorgabe 8082. Laufende Sitzungen behalten ihren Port. Für einen neuen Port ist die Probe erneut nötig. |
+| „FCC-Server automatisch starten“ | Standardmäßig an. Ein eigener Server endet nach dem letzten Tab oder Assistenten. Ein bereits laufender fremder FCC-Server bleibt unangetastet. Ausgeschaltet brauchen neue Tabs einen laufenden Server. Der ausdrückliche Start im Assistenten bleibt möglich. |
+| „IDE-Brücke für FCC“ | Standardmäßig aus. Zusammen mit „IDE-Brücke für Claude-Sitzungen“ erlaubt der Schalter Auswahlen, offene Notizen und Diffs. Ausschalten sperrt die Brücke sofort und schließt offene FCC-Diffs. Direkter Dateizugriff bleibt möglich. |
+
+Du kannst FCC in jedem Arbeitsordner starten. Im Vault und im persönlichen Ordner verlangt „Ordner bestätigen“ jeweils eine eigene Zustimmung. Nur eindeutig aufgelöste Ordner werden gespeichert. Die Fußleiste aktualisiert die Liste möglicher Empfänger aller Modellstufen und aktiven Ausweichwege. Bei ausgeschalteter Leiste zeigt der Tab-Titel die Empfänger. Bei „Ziel unbekannt“ verlangt jeder Start zusätzlich „Einmal erlauben“.
 
 ### Statuszeile
 
@@ -161,7 +199,7 @@ Das kopiert `statusline/statusline-command.sh` nach `~/.claude/statusline-comman
 { "statusLine": { "type": "command", "command": "~/.claude/statusline-command.sh", "refreshInterval": 30 } }
 ```
 
-Ohne Statuszeile läuft das Plugin, aber Usage-Karte sowie Kontext- und Token-Anzeige bleiben leer.
+Ohne das Skript fehlen neue Claude- und FCC-Kontextwerte und neue Claude-Kontolimits. Codex liest weiter seinen Rollout. Die FCC-Zielanzeige bleibt verfügbar. Ein altes Skript kann bei FCC-Starts Claudes Limits verfälschen. Glasscockpit warnt beim Start. Klicke in der Fußleiste auf „Statusskript veraltet · Aktualisieren“ und bestätige mit „Aktualisieren“. Das Plugin sichert das vorhandene Skript und ersetzt es durch die mitgelieferte Version. Eigene Anpassungen bleiben in der Sicherung.
 
 ### Übergabe-Signal (optional)
 
@@ -206,7 +244,7 @@ naechster_auftrag: Kurzbeschreibung des nächsten Auftrags
 
 Die Hub-Notiz kann den Repo-Ordner des Projekts mit `repo: ~/pfad/zum/repo` nennen. `~` ist dein Home-Ordner. Ohne `repo` oder bei fehlendem Ordner startet die Sitzung im Vault, und der Eintrag sagt das.
 
-Im bestehenden Claude-Menü zählt pro Projekt der neueste offene Handoff. Das Feld „Neue Sitzung“ im Dashboard zeigt „N offen“. Das Menü für neue Sitzungen führt jeden als „Weiter“ vor den normalen Einträgen, und Enter ohne Eingabe nimmt den obersten Eintrag. Das Plugin setzt `status: aufgenommen` (und `aufgenommen: <Datum>`) erst, wenn die Sitzung läuft; ein gescheiterter Start lässt den Handoff offen.
+In den Menüs für Claude und FCC zählt pro Projekt der neueste offene Handoff. Das Feld „Neue Sitzung“ im Dashboard zeigt „N offen“. Das Menü für neue Sitzungen führt jeden als „Weiter“ vor den normalen Einträgen, und Enter ohne Eingabe nimmt den obersten Eintrag. Das Plugin setzt `status: aufgenommen` (und `aufgenommen: <Datum>`) erst, wenn die Sitzung läuft; ein gescheiterter Start lässt den Handoff offen.
 
 ### Auf dem Mac in einem frischen Chat weiterarbeiten
 
@@ -216,9 +254,17 @@ Repos unter Wurzelordnern brauchen keinen eigenen Eintrag. Der Schalter „Über
 
 Hat ein freigegebenes Repo keinen eigenen Hub, scheitert die Übergabe, bis du unter „Rückfall-Hub für Übergaben“ den Vault-Pfad einer Hub-Notiz einträgst. Dorthin schreibt die Übergabe dann. Die Notiz muss auf die Hub-Endung enden und darf nicht in einem ausgeschlossenen Ordner liegen.
 
-Bitte in einem Claude-Code- oder Codex-Tab etwa „Setze diesen Auftrag in einem neuen Chat fort.“ Du kannst das Zielprogramm nennen oder ausdrücklich ins Hauptrepo wechseln. Standardmäßig verwendet der neue Chat das aktuelle Programm und den bisherigen Arbeitsordner. Der Quellchat bleibt offen. Bestätige gewöhnliche Rechteabfragen der CLI, wenn du fortfahren möchtest. Die Übergabe hält den Folgeauftrag im Projekt und im Vault fest und ergänzt die Tagesnotiz. Sobald der neue Chat die erste Nachricht quittiert, gilt die Vault-Übergabe als aufgenommen. Prüfe bei unklarem Empfang den Zieltab, bevor du einen weiteren Chat startest.
+Wähle „Übergabe“ oder bitte in einem Claude-Code-, Codex- oder FCC-Tab etwa „Setze diesen Auftrag in einem neuen Chat fort.“ Du kannst das Zielprogramm nennen oder ausdrücklich ins Hauptrepo wechseln. Standardmäßig verwendet der neue Chat das aktuelle Programm und den bisherigen Arbeitsordner. Der Quellchat bleibt offen. Bestätige gewöhnliche Rechteabfragen der CLI, wenn du fortfahren möchtest. Die Übergabe hält den Folgeauftrag im Projekt und im Vault fest und ergänzt die Tagesnotiz. Sobald der neue Chat die erste Nachricht quittiert, gilt die Vault-Übergabe als aufgenommen. Prüfe bei unklarem Empfang den Zieltab, bevor du einen weiteren Chat startest.
 
-Für die manuelle Wahl öffnest du in der Befehlspalette **Glasscockpit: Neue Codex-Sitzung** oder wählst **Neue Sitzung → Codex**. Wähle anschließend die Vault-Notiz oder Worktree-Datei. Auch ältere Worktree-Übergaben stehen zur Auswahl. Passen mehrere Worktrees, wählst du den gewünschten Ordner. Fehlt der Folgeauftrag, bittet die erste Nachricht um eine Zusammenfassung der Datei. Die automatische Übergabe und der bestätigte Codex-Start aus einer Übergabe stehen nur auf macOS zur Verfügung.
+| Quelle auf macOS | Mögliche Ziele bei verfügbarem Programm und Übergabekanal | Automatisch bei vollem Kontext |
+|---|---|---|
+| Claude Code | Claude Code, Codex, FCC | Ja |
+| Codex | Claude Code, Codex, FCC | Nein |
+| FCC | Claude Code, Codex, FCC | Ja |
+
+Für FCC gelten auch als Ziel die Einrichtung und die Startbestätigungen. Ein Wechsel kann die Übergabe an einen anderen Modellanbieter senden. Unter Windows erklärt der Tooltip von „Übergabe“ die fehlende Zustellung.
+
+Für die manuelle Wahl öffnest du in der Befehlspalette „Glasscockpit: Neue Codex-Sitzung“ oder wählst „Neue Sitzung“ → „Codex“. Wähle anschließend die Vault-Notiz oder Worktree-Datei. Auch ältere Worktree-Übergaben stehen zur Auswahl. Passen mehrere Worktrees, wählst du den gewünschten Ordner. Fehlt der Folgeauftrag, bittet die erste Nachricht um eine Zusammenfassung der Datei. Die automatische Übergabe und der bestätigte Codex-Start aus einer Übergabe stehen nur auf macOS zur Verfügung.
 
 #### Freigaben für die zwei Übergabewerkzeuge
 
@@ -242,9 +288,9 @@ approval_mode = "approve"
 
 ### Automatisch übergeben bei vollem Kontext (macOS)
 
-Schalte in den Einstellungen im Abschnitt „Dashboard“ „Automatisch übergeben bei vollem Kontext“ ein (Vorgabe aus). Beendet eine Claude-Sitzung eine Antwort über der Handoff-Schwelle (`contextHandoff`, Vorgabe 175.000 Tokens), schickt das Cockpit den Übergabetext an diese Sitzung. Claude setzt die Arbeit dann wie oben beschrieben in einem neuen Chat fort. Der neue Tab öffnet im Hintergrund: Der Tab, den du gerade ansiehst, bleibt vorn und behält die Tastatur. Hat der neue Chat seinen Start bestätigt, schließt der alte Tab nach der eingestellten Zahl Minuten (Vorgabe 15, leer = nie).
+Schalte in den Einstellungen im Abschnitt „Dashboard“ „Automatisch übergeben bei vollem Kontext“ ein (Vorgabe aus). Beendet eine Claude- oder FCC-Sitzung eine Antwort an oder über der Handoff-Schwelle (`contextHandoff`, Vorgabe 175.000 Tokens), schickt das Cockpit den Übergabetext an diese Sitzung. Derselbe Anbieter setzt die Arbeit dann wie oben beschrieben in einem neuen Chat fort. Der neue Tab öffnet im Hintergrund: Der Tab, den du gerade ansiehst, bleibt vorn und behält die Tastatur. Hat der neue Chat seinen Start bestätigt, schließt der alte Tab nach der eingestellten Zahl Minuten (Vorgabe 15, leer = nie).
 
-Das Cockpit löst nur aus, wenn die Eingabezeile leer ist und keine Rückfrage offen ist. Es löst nicht in der ersten Antwort eines Chats aus und nicht gleich nach dem Start eines neuen Chats mit großem Handoff. Hat Claude nach Erreichen der Schwelle schon selbst übergeben, löst das Cockpit nicht aus. Tippst du nach dem Übergabetext im alten Tab, bleibt er offen. Voraussetzung ist das Statuszeilen-Skript des Cockpits, das die Kontextgröße schreibt. Nach dem Neuladen von Obsidian entfällt ein ausstehendes Schließen, der alte Tab bleibt offen.
+Das Cockpit löst nur aus, wenn die Eingabezeile leer ist und keine Rückfrage offen ist. Es löst nicht in der ersten Antwort eines Chats aus und nicht gleich nach dem Start eines neuen Chats mit großem Handoff. Hat Claude nach Erreichen der Schwelle schon selbst übergeben, löst das Cockpit nicht aus. Tippst du nach dem Übergabetext im alten Tab, bleibt er offen. Voraussetzung ist das Statuszeilen-Skript des Cockpits, das die Kontextgröße schreibt. Nach dem Neuladen von Obsidian entfällt ein ausstehendes Schließen, der alte Tab bleibt offen. FCC verwendet dafür seine eigene Kontextdatei.
 
 ## Mindestkontrast im Terminal
 
@@ -260,7 +306,7 @@ Auch Pfade mit Leerzeichen im Namen funktionieren, etwa `02 Projekte/Bericht Mai
 
 ## /clear per Klick einfügen
 
-Ein freistehendes `/clear` im Terminal einer Claude-Sitzung (etwa im Abschlusssatz einer Antwort oder im Hook-Banner) ist ein Link: Beim Überfahren ist es unterstrichen, ein Klick schreibt `/clear ` in Claudes Eingabezeile. Enter drückst du selbst. Markieren per Ziehen über das Wort fügt nichts ein, außer im Modus „Eingabezeile fest (Vollbild)“: Dort gibt es keine xterm-Auswahl, auch ein Ziehen innerhalb von `/clear` fügt ein; Shift+Ziehen erzwingt die Auswahl und fügt nichts ein. Shell-Sitzungen haben diesen Link nicht. Ausschalten mit „/clear per Klick einfügen“.
+Ein freistehendes `/clear` im Terminal einer Claude- oder FCC-Sitzung (etwa im Abschlusssatz einer Antwort oder im Hook-Banner) ist ein Link: Beim Überfahren ist es unterstrichen, ein Klick schreibt `/clear ` in Claudes Eingabezeile. Enter drückst du selbst. Markieren per Ziehen über das Wort fügt nichts ein, außer im Modus „Eingabezeile fest (Vollbild)“: Dort gibt es keine xterm-Auswahl, auch ein Ziehen innerhalb von `/clear` fügt ein; Shift+Ziehen erzwingt die Auswahl und fügt nichts ein. Shell-Sitzungen haben diesen Link nicht. Ausschalten mit „/clear per Klick einfügen“.
 
 ## Banner ausblenden
 
@@ -274,7 +320,7 @@ Das Plugin liest das aus dem Claude-Transkript: Eine Aufgabe läuft vom Start (e
 
 ## Rechteabfragen überspringen
 
-Der Schalter „Rechteabfragen überspringen“ ist in der Vorgabe aus.
+„Rechteabfragen überspringen“ gilt für Claude und FCC und ist standardmäßig aus.
 
 **Warnung:** Ist er an, starten neue Sitzungen mit `--dangerously-skip-permissions`. Claude führt dann Befehle aus und ändert Dateien, ohne zu fragen. Schalte ihn nur in Ordnern und Vaults an, in denen du das hinnimmst.
 
@@ -284,11 +330,11 @@ Der Schalter wirkt nur auf Sitzungen, die danach starten. Laufende Sitzungen beh
 
 Beim ersten Codex-Start aus Glasscockpit unter macOS zeigt Codex die neuen Hooks zur Prüfung an. Prüfe die einzelnen Einträge im Codex-Dialog und vertraue den Glasscockpit-Hooks, wenn du Meldungen für fertige Antworten, Rechtefragen und Rückfragen erhalten möchtest. Codex merkt sich die Freigabe, solange die Hook-Definitionen gleich bleiben. Nach dem Überspringen der Freigabe kannst du den Terminal-Tab weiter nutzen.
 
-Bei eingeschaltetem „Unterhaltung fortsetzen“ öffnet Glasscockpit nach einem Obsidian-Neustart die bekannte Codex-Sitzung. Ohne gespeicherte ID öffnet Codex seine Sitzungsauswahl für den Ordner. Windows nutzt diese Auswahl und bietet keine Hook-Signale. Der separate Schalter „Codex: Rechteabfragen überspringen“ ist standardmäßig aus. Eingeschaltet startet er Codex ohne Rechteabfragen und Sandbox.
+Bei eingeschaltetem „Unterhaltung fortsetzen“ öffnet Glasscockpit nach einem Obsidian-Neustart die bekannte Claude-, FCC- oder Codex-Sitzung. Ohne gespeicherte Codex-ID öffnet Codex seine Sitzungsauswahl für den Ordner, auch unter Windows. Dort gibt es keine Codex-Hooks, die nach „Neu“ eine neue UUID melden könnten. Unter macOS ersetzt der Start-Hook die UUID nach `/new`. Der separate Schalter „Codex: Rechteabfragen überspringen“ ist standardmäßig aus. Eingeschaltet startet er Codex ohne Rechteabfragen und Sandbox.
 
 ## Ausgeschlossene Dateien für Claude gesperrt
 
-Was in Obsidian unter Einstellungen → Dateien und Links → Ausgeschlossene Dateien steht, ist für jede Claude-Sitzung gesperrt, die Glasscockpit startet, egal in welchem Ordner sie läuft. Claude kann diese Dateien weder lesen noch bearbeiten, auch nicht per `cat`. Das Plugin gibt die Regeln jeder Sitzung per `--settings` mit; deine eigenen Claude-Einstellungsdateien bleiben unverändert. Eine graue Zeile beim Start der Sitzung nennt, wie viele Einträge gesperrt sind.
+Was in Obsidian unter Einstellungen → Dateien und Links → Ausgeschlossene Dateien steht, ist für jede Claude- oder FCC-Sitzung gesperrt, die Glasscockpit startet, egal in welchem Ordner sie läuft. Claude kann diese Dateien weder lesen noch bearbeiten, auch nicht per `cat`. Das Plugin gibt die Regeln jeder Sitzung per `--settings` mit; deine eigenen Claude-Einstellungsdateien bleiben unverändert. Eine graue Zeile beim Start der Sitzung nennt, wie viele Einträge gesperrt sind.
 
 - „Ausgeschlossene Dateien für Claude sperren“ (Vorgabe an) schaltet das ab.
 - Ohne Sandbox lesen Shell-Befehle, die einen ganzen Ordner durchsuchen (`grep -r`, Skripte), ausgeschlossene Dateien trotzdem. „Auch Shell-Befehle sperren (Sandbox)“ (Vorgabe aus) lässt Sitzungen in Claudes Sandbox laufen, die auch das sperrt, außer Befehlen aus `sandbox.excludedCommands` in deinen eigenen Claude-Einstellungen: Sie laufen weiter außerhalb der Sandbox. In der Sandbox schreibt Claude nur im Arbeitsordner und im Temp-Ordner, Netzzugriffe brauchen eine Freigabe.
@@ -301,7 +347,8 @@ Was in Obsidian unter Einstellungen → Dateien und Links → Ausgeschlossene Da
 Das folgt den Offenlegungsregeln der Obsidian-Entwicklerrichtlinien.
 
 **Führt Programme aus.**
-- `claude`, `codex` und die für Terminal-Tabs gewählten eigenen Programme. Shell-Tabs nutzen deine `$SHELL`. Unter macOS nutzen die optionalen Codex-Hooks das System-Perl für die lokalen Signale. Auf macOS startet das Plugin beim Laden einmal deine Login-Shell (`$SHELL -i -l -c`), um `PATH` und `LANG` zu lesen.
+- Für FCC auf macOS prüft und installiert `uv` das separate Programm. Glasscockpit kann `fcc-server` starten und fragt bei `fcc-codex` den Proxy-Zugang ab.
+- `claude`, `codex` und die für Terminal-Tabs gewählten eigenen Programme. Shell-Tabs nutzen deine `$SHELL`. Unter macOS nutzen die optionalen Codex-Hooks das System-Perl für die lokalen Signale. Auf macOS startet das Plugin beim Laden deine Login-Shell (`$SHELL -i -l -c`), um `PATH` und `LANG` zu lesen. Die FCC-Einrichtung kann diese Prüfung wiederholen.
 - `git pull --ff-only` im Briefing-Ordner, nur wenn du einen einträgst (Vorgabe alle 5 Minuten, solange ein Dashboard offen ist).
 - `git status` in deinen Projektordnern für die Repo-Anzeige. Kein Fetch.
 - Auf macOS: `afplay` für den Alarmton, `xattr` für das Quarantäne-Flag, `ps` für den Elternprozess der IDE-Brücke, `ioreg` für die Leerlaufzeit (Telegram).
@@ -311,13 +358,16 @@ Das folgt den Offenlegungsregeln der Obsidian-Entwicklerrichtlinien.
 **Liest außerhalb des Vaults.**
 - `~/.claude/projects/`: die Claude-Transkripte, um Tokens zu zählen, den letzten Codeblock zu finden, die aktive Sitzung zu zeigen, die Ordner zu kennen, in denen Claude gearbeitet hat (für relative Pfade), und zu wissen, welche Hintergrundaufgaben noch laufen (stille Zwischenstände). Dazu bestimmen in „Neue Sitzung“ die Änderungszeiten der Transkriptdateien (ohne ihren Inhalt zu lesen) die Reihenfolge der Projektordner; mit der Einstellung "Reihenfolge in „Neue Sitzung“" auf "Alphabetisch" bleibt das aus.
 - `~/.claude/skills/`, `agents/`, `commands/`, `settings.json` und `plugins/installed_plugins.json`: für die Listen im Launcher. Dieselben Ordner im Vault und im Projektordner werden ebenfalls gelesen.
-- `~/.claude/cockpit/`: `usage.json` und `sessions/*.json` (schreibt das Statuszeilen-Skript) sowie die eigenen Dateien unten.
+- Im Claude-Profil liest das Plugin das Statusskript zur Versionsprüfung, unter `cockpit/` die Datei `usage.json` für Claude und die zur UUID passende Datei aus `sessions/` oder `fcc/sessions/`. FCC nutzt dasselbe Claude-Profil und denselben Transkriptordner.
+- Für Codex liest es die globale `config.toml`, um eigene Anweisungen zu erhalten, und im Standardordner für Codex-Sitzungen den eindeutig zugeordneten Rollout für die Fußleiste.
 - Nur bei aktivem Telegram: die `.env`-Datei aus den Einstellungen (Vorgabe `~/.claude/channels/telegram/.env`) für das Bot-Token und `access.json` daneben für die Chat-ID. Das Token wird bei jeder Nachricht neu gelesen und vom Plugin nie gespeichert.
 - Radar-Statusdateien unter den Pfaden, die du einträgst.
 - Pfade, die im Terminal stehen: beim Überfahren mit der Maus nur ein `stat` auf die Pfade dieser Zeile, der Inhalt erst nach Cmd+Klick (Schalter „Pfade per Cmd+Klick öffnen“).
 
 **Schreibt außerhalb des Vaults.**
 - Die Statuszeile speichert die Limitwerte und Abrufzeiten unter `cockpit/fable/` im aktiven Claude-Profil. Der gemeinsame Stand `usage.json` liegt dort unter `cockpit/`.
+- Das aktuelle Skript schreibt FCC-Kontext nur unter `cockpit/fcc/sessions/` und lässt Claudes Sitzungsdateien und `usage.json` unverändert. Eine bestätigte Skriptaktualisierung legt eine Sicherung neben dem Skript an.
+- Die temporäre Hilfedatei enthält Funktionen, Einstellungen und mögliche Empfänger je Sitzung. Glasscockpit entfernt sie beim Sitzungsende oder Entladen.
 - `~/.claude/cockpit/tokens-today.json` (heutige Output-Tokens für die Statuszeile, unter Windows nicht geschrieben; Schalter „Tokens für die Statuszeile schreiben“, Vorgabe an), `thresholds.json` (Kontext-Schwellen aus deinen Einstellungen) und `research.json` (Zwischenspeicher der GitHub-Ergebnisse).
 - Die Datei, die du im Datei-Viewer mit Cmd+S speicherst, und nur diese (Schalter „Pfade per Cmd+Klick öffnen“, Vorgabe an). Gespeichert wird über eine Temp-Datei im selben Ordner, die umbenannt wird.
 - `~/.claude/ide/<port>.lock`: Lockfile der IDE-Brücke (Schalter „IDE-Brücke“, Vorgabe an). Damit sehen vom Plugin gestartete Claude-Sitzungen deine Auswahl und können Notizen öffnen. Der Server hört nur auf `127.0.0.1`. Das Lockfile verschwindet beim Beenden.
@@ -325,7 +375,7 @@ Das folgt den Offenlegungsregeln der Obsidian-Entwicklerrichtlinien.
 - `npm run deploy:hook` schreibt `~/.claude/hooks/clearable-banner.py` und `~/.claude/hooks/clear-sicherung.py`, das startest du ebenfalls selbst. Der Banner-Hook liest `~/.claude/cockpit/thresholds.json`, `sessions/*.json` und das Transkript der Sitzung und schreibt ein Protokoll nach `~/.claude/hooks/clearable-banner.log`.
 - `clear-sicherung.py`, nur wenn du ihn als SessionEnd-Hook einträgst: liest `~/.claude/cockpit/thresholds.json` (Handoff-Präfix) und das Transkript der endenden Sitzung, schreibt die zwei Felder `vorgaenger_session` und `vorgaenger_transkript` in die Handoff-Datei aus ihrem letzten Handoff-Block (über eine Temp-Datei, die umbenannt wird; der Rest der Datei bleibt bytegleich) und hängt je Sitzungsende eine Zeile an `~/.claude/cockpit/clear-log.jsonl` an (Zeit, Grund, Sitzungskennung, Transkriptpfad, Arbeitsordner, Handoff-Pfad, ob gestempelt wurde, und ggf. ein Fehlertext).
 
-**Schreibt im Vault.** Die `data.json` des Plugins (Einstellungen, Sitzungsliste, die in der Karte „Heute“ oder im Briefing abgehakten Briefing-Punkte, die abgehakten Erinnerungen und die in der Karte „Heute“ abgehakten Aufgaben (Text, vereinfacht); jede der drei Listen bleibt, bis an einem späteren Tag wieder ein Punkt derselben Art abgehakt wird), den Ordner `native/darwin-<arch>/` (unter Windows `native/win32-<arch>/`) im Plugin-Ordner bei „Binärdateien laden“ (dazu währenddessen einen Hilfsordner `.native-download-*`, danach entfernt), die Aufgabendatei bei „Anlegen“, beim Abhaken einer Aufgabe oder bei einer neuen Aufgabe aus der Karte „Heute“ und das Ergebnis von `git pull` im Briefing-Ordner. Unter Windows zusätzlich `.sessions/<id>.settings.json` im Plugin-Ordner, eine Einstellungsdatei je Claude-Sitzung. Das Plugin entfernt diese Dateien beim Stoppen der Sitzung sowie beim Laden und Entladen. Nach einem Absturz bleiben sie bis zum nächsten Start liegen.
+**Schreibt im Vault.** Die `data.json` des Plugins (Einstellungen, bestätigter FCC-Commit und Port, bestätigte Ordnerpfade, Sitzungsliste, die in der Karte „Heute“ oder im Briefing abgehakten Briefing-Punkte, die abgehakten Erinnerungen und die in der Karte „Heute“ abgehakten Aufgaben (Text, vereinfacht); jede der drei Listen bleibt, bis an einem späteren Tag wieder ein Punkt derselben Art abgehakt wird), den Ordner `native/darwin-<arch>/` (unter Windows `native/win32-<arch>/`) im Plugin-Ordner bei „Binärdateien laden“ (dazu währenddessen einen Hilfsordner `.native-download-*`, danach entfernt), die Aufgabendatei bei „Anlegen“, beim Abhaken einer Aufgabe oder bei einer neuen Aufgabe aus der Karte „Heute“ und das Ergebnis von `git pull` im Briefing-Ordner. Unter Windows zusätzlich `.sessions/<id>.settings.json` im Plugin-Ordner, eine Einstellungsdatei je Claude-Sitzung. Das Plugin entfernt diese Dateien beim Stoppen der Sitzung sowie beim Laden und Entladen. Nach einem Absturz bleiben sie bis zum nächsten Start liegen.
 
 **Netzwerk.**
 - Die optionale macOS-Statuszeile fragt den Kontoverbrauch über die angemeldete Claude-CLI im Hintergrund ab. Die Anfrage enthält keinen Modellprompt.
@@ -333,6 +383,7 @@ Das folgt den Offenlegungsregeln der Obsidian-Entwicklerrichtlinien.
 - Telegram (`api.telegram.org`), nur wenn du „Telegram, wenn eine Sitzung fertig ist“ oder „… eine Frage hat“ einschaltest (beide in der Vorgabe aus). Gesendet wird ein kurzer Statustext.
 - Binär-Download, nur wenn du in den Einstellungen „Binärdateien laden“ drückst, nie von selbst: ein ZIP (rund 40 KB) mit dem kompilierten `node-pty` für deinen Rechner von `github.com/nyko073006/glasscockpit/releases/download/<Plugin-Version>/glasscockpit-native-<darwin|win32>-<arch>.zip`. Das Plugin sendet dabei nichts außer der Anfrage selbst. Die Adresse steht fest im Code. Bevor etwas installiert wird, wird jede Datei des Downloads mit einer SHA256-Liste verglichen, die im Plugin eingebaut ist (keine Zusatzdateien, keine Symlinks, jede Summe muss stimmen); bei jeder Abweichung bleibt alles unverändert. Die geladenen Dateien sind nativer Code, den Obsidian danach lädt; die Summen sind deshalb die Absicherung: Sie stammen aus dem Plugin selbst, nicht aus dem Download.
 - Claude Code und Codex verbinden sich aus ihren eigenen CLI-Prozessen mit ihren Anbietern. Glasscockpit verarbeitet die lokale Codex-Signaldatei und verwendet die gewählten Benachrichtigungseinstellungen.
+- Bei der FCC-Installation lädt `uv` den geprüften Git-Stand und Abhängigkeiten. Glasscockpit fragt Status und Konfiguration nur lokal über `127.0.0.1` am gewählten Port ab. FCC leitet die Modellprobe und spätere Anfragen an die konfigurierten Anbieter weiter. FCC verwaltet den NVIDIA-Schlüssel. Glasscockpit hält den Proxy-Zugang nur vorübergehend im Speicher.
 
 **Keine Telemetrie.** Das Plugin sendet keine Nutzungsdaten, keine Analytics und keine Absturzberichte.
 
@@ -340,11 +391,11 @@ Das folgt den Offenlegungsregeln der Obsidian-Entwicklerrichtlinien.
 
 ## Upgrade von 0.4.2
 
-Schließe Codex-Tabs und Tabs mit eigenen Befehlen, bevor du zu 0.4.2 zurückkehrst. Version 0.4.2 verwirft diese Sitzungseinträge und kann die zugehörigen Tabs als Claude-Sitzungen öffnen.
+Schließe FCC- und Codex-Tabs und Tabs mit eigenen Befehlen, bevor du zu 0.4.2 zurückkehrst. Version 0.4.2 verwirft diese Sitzungseinträge und kann die zugehörigen Tabs als Claude-Sitzungen öffnen.
 
 ## Grenzen
 
-- Nur macOS und Windows. In `native/` liegen Binärdateien für Apple Silicon (arm64) und Intel (x64) auf macOS sowie für x64 und ARM64 unter Windows; der Loader wählt nach System und Architektur. Auf macOS ist arm64 getestet, x64 ist in Obsidian ungetestet. Windows hat noch keine Statuszeile, keine Limits und keine Sandbox (siehe „Windows“).
+- Nur macOS und Windows. In `native/` liegen Binärdateien für Apple Silicon (arm64) und Intel (x64) auf macOS sowie für x64 und ARM64 unter Windows; der Loader wählt nach System und Architektur. Auf macOS ist arm64 getestet, x64 ist in Obsidian ungetestet. FCC läuft nur unter macOS. Unter Windows hängen Messwerte von den verfügbaren Dateien und der Gesprächs-ID ab. Die Claude-Sandbox fehlt dort.
 - Teile der IDE-Brücke nutzen ein inoffizielles Protokoll von Claude Code und können bei einem Update brechen. Fehler gehen nur in die Entwicklerkonsole.
 - Manches lässt sich nur in Obsidian prüfen. Die Tests decken die Logik ab, nicht das ganze Plugin.
 

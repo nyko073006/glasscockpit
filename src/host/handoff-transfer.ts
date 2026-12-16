@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { join, relative } from "node:path";
-import { claudeIdOf, isUuid, type SessionRecord } from "../core/session-model";
+import { conversationId, isUuid, type SessionRecord } from "../core/session-model";
+import { PROVIDER_IDS, isProviderId, providerFor, type ProviderId } from "../core/providers";
 import { initializeResult, jsonResult, parseMessage, RPC, rpcError, rpcResult, textResult } from "../core/ide-protocol";
 import { HandoffWriter, handoffWriteReason, type HandoffDraft, type HandoffWriteConfig } from "./handoff-write";
 import type { TFile, Vault } from "obsidian";
@@ -34,11 +35,12 @@ if ($event eq "SessionStart" && defined $ENV{GLASSCOCKPIT_HANDOFF_ROUTINE}) { pr
 `.trim();
 
 export interface HandoffChannelHost {
-  kind: "codex" | "claude";
+  kind: ProviderId;
   cwd: string;
   live(): boolean;
   ptyPid(): number | undefined;
   closed?(): Promise<void>;
+  sessionStarted?(): void;
   instructions: string;
   error(error: unknown): string;
   begin(conversation: string, options: HandoffTargetRequest, repeat?: string): Promise<{ requestId: string; [key: string]: unknown }>;
@@ -46,7 +48,11 @@ export interface HandoffChannelHost {
   receive(conversation: string, hash: string): Promise<void>;
 }
 
-const targetProperties = { targetKind: { enum: ["claude", "codex"] }, directory: { enum: ["same", "main"] } };
+function isHandoffTarget(value: unknown): value is ProviderId {
+  return isProviderId(value) && providerFor(value)?.handoff === true;
+}
+
+const targetProperties = { targetKind: { enum: PROVIDER_IDS.filter(isHandoffTarget) }, directory: { enum: ["same", "main"] } };
 const schemas = [
   { name: "handoff_begin", description: "Validate project and destination before supplying any conversation content.", inputSchema: { type: "object", properties: { ...targetProperties, requestId: { type: "string" } }, additionalProperties: false } },
   { name: "handoff_complete", description: "Store the authorized handoff and open its destination.", inputSchema: { type: "object", properties: { requestId: { type: "string" }, markdown: { type: "string" }, nextTask: { type: "string" }, daily: { type: "array", items: { type: "string" }, minItems: 3, maxItems: 3 } }, required: ["requestId", "markdown", "nextTask", "daily"], additionalProperties: false } },
@@ -83,6 +89,9 @@ open(my $ps, "-|", "/bin/ps", "-axo", "pid=,ppid=") or exit 1; print while <$ps>
 /** Zwei unbenannte Fähigkeiten pro PTY in einem nur für den Benutzer zugänglichen Verzeichnis.
  * Auf dem Werkzeug-Socket existiert keine Methode, die einen Empfang bestätigen könnte. */
 export async function openHandoffChannel(host: HandoffChannelHost) {
+  const provider = providerFor(host.kind);
+  if (!provider?.handoff) throw Error();
+  const hookFile = provider.signals === "hook-file";
   const dir = await mkdtemp("/tmp/glasscockpit-");
   const rpcPath = join(dir, "mcp");
   const hookPath = join(dir, "events");
@@ -106,10 +115,10 @@ export async function openHandoffChannel(host: HandoffChannelHost) {
       const a = params.arguments;
       if (params.name === "handoff_begin") {
         if (Object.keys(a).some(k => !["requestId", "targetKind", "directory"].includes(k)) ||
-            (a.targetKind !== undefined && a.targetKind !== "codex" && a.targetKind !== "claude") ||
+            (a.targetKind !== undefined && !isHandoffTarget(a.targetKind)) ||
             (a.directory !== undefined && a.directory !== "same" && a.directory !== "main") ||
             (a.requestId !== undefined && !string(a.requestId))) throw Error();
-        const options = { targetKind: a.targetKind, directory: a.directory } as HandoffTargetRequest;
+        const options: HandoffTargetRequest = { targetKind: a.targetKind, directory: a.directory };
         const result = await host.begin(id, options, a.requestId);
         if (!active(id)) throw Error();
         bound.set(result.requestId, options);
@@ -128,13 +137,14 @@ export async function openHandoffChannel(host: HandoffChannelHost) {
     const d: unknown = JSON.parse(line);
     if (closed || !host.live() || !object(d) || !isUuid(d.session_id) || d.cwd !== host.cwd) return null;
     const id = d.session_id.toLowerCase();
-    if (host.kind === "codex" && (!string(d.transcript_path) || !d.transcript_path.startsWith("/") || !d.transcript_path.toLowerCase().endsWith("-" + id + ".jsonl"))) return null;
+    if (hookFile && (!string(d.transcript_path) || !d.transcript_path.startsWith("/") || !d.transcript_path.toLowerCase().endsWith("-" + id + ".jsonl"))) return null;
     if (d.event === "SessionStart" && ["startup","resume","clear","fork"].includes(String(d.source))) {
       if (conversation !== id) bound.clear();
       firstSession ??= id;
       conversation = id;
+      host.sessionStarted?.();
     } else if (d.event === "UserPromptSubmit" && active(id) && id === firstSession && typeof d.hash === "string" && /^[a-f0-9]{64}$/.test(d.hash) &&
-               (host.kind === "claude" || string(d.turn_id))) await host.receive(id, d.hash);
+               (!hookFile || string(d.turn_id))) await host.receive(id, d.hash);
     return null;
   }
   function server(dispatch: (line: string) => Promise<unknown>) {
@@ -339,6 +349,7 @@ export class HandoffDeliveryHost {
 }
 
 interface HandoffSessionHost {
+  sessionStarted?(): void;
   store: SessionStore;
   vault: Pick<Vault, "getFolderByPath" | "getFileByPath" | "process" | "create">;
   root: string;
@@ -355,8 +366,9 @@ interface HandoffSessionHost {
 export async function openHandoffSession(ctx: HandoffSessionHost, record: SessionRecord, delivery?: HandoffDelivery) {
   const { store, root, vault } = ctx;
   const config = () => ctx.config();
-  const kind = record.kind;
-  if (kind !== "claude" && kind !== "codex") throw Error();
+  const provider = providerFor(record.kind);
+  if (!provider?.handoff) throw Error();
+  const kind = provider.id;
   const writer = (conversationId: string) => new HandoffWriter({
     vault, cachedRepo: file => ctx.cachedRepo(file),
     config: async () => {
@@ -366,8 +378,9 @@ export async function openHandoffSession(ctx: HandoffSessionHost, record: Sessio
   }, { id: record.id, kind, cwd: record.cwd, conversationId });
   const channel: Awaited<ReturnType<typeof openHandoffChannel>> = await openHandoffChannel({
     ptyPid: () => ctx.ptyPid(),
+    sessionStarted: ctx.sessionStarted?.bind(ctx),
     closed: delivery ? () => ctx.deliveries.targetClosed(record.id, delivery) : undefined,
-    kind, cwd: record.cwd, instructions: ctx.texts()["handoff.source.instructions"],
+    kind, cwd: record.cwd, instructions: ctx.texts()["handoff.source.instructions"](kind),
     live: () => ctx.live(channel),
     error: error => handoffWriteReason(error, ctx.texts()),
     begin: async (conversation, options, repeat) => {
@@ -416,7 +429,7 @@ export async function openHandoffSession(ctx: HandoffSessionHost, record: Sessio
       return { requestId, status, message: ctx.texts()[`handoff.transfer.${status}`] };
     },
     receive: async (conversation, hash) => {
-      if (delivery && (kind === "codex" || conversation === claudeIdOf(store.get(record.id) ?? record)))
+      if (delivery && (provider.signals === "hook-file" || conversation === conversationId(store.get(record.id) ?? record)))
         await ctx.deliveries.receive(record.id, delivery, hash);
     },
   });

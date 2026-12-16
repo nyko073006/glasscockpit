@@ -97,7 +97,9 @@ describe("Shell bekommt keine Variablen, Claude nur bei laufender Brücke", () =
     expect(shellZweig).not.toMatch(/ideEnv|ENABLE_IDE_INTEGRATION|CLAUDE_CODE_SSE_PORT/);
   });
   it("der Claude-Zweig reicht ideEnv() an buildEnv, und die Variablennamen stehen nur in ide-protocol.ts", () => {
-    expect(launcher).toMatch(/const ide = await this\.ideEnvWithin\(\);/);
+    expect(launcher).toMatch(/const ide = start\.fcc && !start\.fcc\.ide \? null : await this\.ideEnvWithin\(provider\);/);
+    expect(launcher).toContain("this.ideEnv(provider)");
+    expect(read("src/main.ts")).toContain("this.ide?.env(provider)");
     expect(launcher).toMatch(/buildEnv\(this\.options\.env\(\), env\.dirs, env\.lang, \{ \.\.\.\(ide \?\? \{\}\), \.\.\.smooth\.env \}, start\.fullscreen, platform\)/);
     const hits = srcFiles().filter((f) => /ENABLE_IDE_INTEGRATION|CLAUDE_CODE_SSE_PORT/.test(readFileSync(f, "utf8"))).map(relativeToRoot);
     expect(hits).toEqual(["src/core/ide-protocol.ts"]);

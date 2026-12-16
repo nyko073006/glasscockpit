@@ -9,7 +9,7 @@ import { type Platform } from "../core/platform-path";
 import { rawDataToString } from "../core/raw-data-text";
 import {
   IDE_AUTH_HEADER, IDE_NAME, IDE_SUBPROTOCOL, type IdeHandlers, authorized, dispatchRequest, lockContent, notification, parseLock,
-  parseMessage, rpcError,
+  ideRequestTrace, parseMessage, RPC, rpcError,
 } from "../core/ide-protocol";
 
 // IDE-Brücke (Abend 16): WebSocket-Server auf 127.0.0.1, den Claude Code über das Lockfile findet. Fehler gehen nur an
@@ -26,6 +26,8 @@ export interface IdeServerDeps {
   /** Vault-Pfade aller Dateien aus Obsidians Liste (Abend 43, nur win32): die Schreibweise einer Datei richtet sich danach. */
   vaultPaths?: () => readonly string[];
   handlers: IdeHandlers;
+  /** Vor jedem Inhaltszugriff sowie vor der Antwort die aktuelle Sitzungsfreigabe prüfen. */
+  allowClient: (client: IdeClientInfo) => boolean;
   /** pid, die ins Lockfile kommt (die des Cockpits). */
   pid: number;
   isPidAlive: (pid: number) => boolean;
@@ -38,7 +40,7 @@ export interface IdeServerDeps {
   diffEnabled?: () => boolean;
   /** Eine Verbindung ist weg (auch beim Stopp): Diffs, auf die sie wartet, sind hinfällig. */
   onClientClose?: (clientId: number) => void;
-  /** Mitschnitt aller Textnachrichten (nur für die Probe; die Nachrichten enthalten nie den Token). */
+  /** Nur für die Probe: Protokollablauf ohne Argumente, Auswahlen oder Editorantworten. */
   trace?: (direction: "in" | "out", text: string) => void;
 }
 
@@ -151,23 +153,26 @@ export class IdeServer {
     return [...this.connections.values()].map((c) => ({ id: c.id, pid: c.pid }));
   }
 
-  /** Benachrichtigung an alle Clients. Rückgabe: Zahl der Empfänger. */
+  /** Benachrichtigung an alle freigegebenen Clients. Rückgabe: Zahl der Empfänger. */
   broadcast(method: string, params: unknown): number {
     let sent = 0;
-    for (const client of this.connections.values()) if (this.sendTo(client, notification(method, params))) sent++;
+    for (const id of this.connections.keys()) if (this.send(id, method, params)) sent++;
     return sent;
   }
 
   /** Benachrichtigung an einen Client. false: unbekannt oder nicht offen. */
   send(clientId: number, method: string, params: unknown): boolean {
     const client = this.connections.get(clientId);
-    return client ? this.sendTo(client, notification(method, params)) : false;
+    return !!client && this.allowed(client) && this.sendTo(client, notification(method, params));
+  }
+
+  private allowed(client: Client): boolean {
+    return this.connections.get(client.id) === client && this.deps.allowClient({ id: client.id, pid: client.pid });
   }
 
   private sendTo(client: Client, message: object): boolean {
     if (client.ws.readyState !== WebSocket.OPEN) return false;
     const text = JSON.stringify(message);
-    this.deps.trace?.("out", text);
     client.ws.send(text, (fehler) => {
       if (fehler) this.deps.warn(`Glasscockpit, IDE-Brücke: Senden fehlgeschlagen: ${fehler.message}`);
     });
@@ -189,8 +194,8 @@ export class IdeServer {
     this.deps.onClientsChange?.();
     ws.on("message", (data, isBinary) => {
       if (isBinary) return;
-      void this.handle(client, rawDataToString(data)).catch((fehler: unknown) =>
-        this.deps.warn(`Glasscockpit, IDE-Brücke: Nachricht nicht verarbeitet: ${fehler instanceof Error ? fehler.message : String(fehler)}`));
+      void this.handle(client, rawDataToString(data)).catch(() =>
+        this.deps.warn(`Glasscockpit, IDE-Brücke: Nachricht nicht verarbeitet: ${client.id}`));
     });
     ws.on("close", () => {
       if (this.connections.delete(client.id)) {
@@ -211,19 +216,30 @@ export class IdeServer {
   }
 
   private async handle(client: Client, text: string): Promise<void> {
-    this.deps.trace?.("in", text);
     const msg = parseMessage(text);
     if (msg.kind === "invalid") {
       this.sendTo(client, rpcError(msg.id, msg.code, msg.reason));
     } else if (msg.kind === "notification") {
       if (msg.method === "ide_connected") {
         const pid = parseIdeConnected(msg.params);
-        if (pid !== null) {
+        if (pid !== null && client.pid === null) {
           client.pid = pid;
+          // Bereits bei der Anmeldung an die PTY binden, auch wenn FCC gerade gesperrt ist.
+          this.allowed(client);
           this.deps.onClientsChange?.();
         }
       }
     } else if (msg.kind === "request") {
+      if (["initialize", "ping", "tools/list", "tools/call"].includes(msg.method)) {
+        this.deps.trace?.("in", ideRequestTrace(msg.method, msg.params));
+      }
+      // Claude kann die statische Werkzeugliste schon vor ide_connected abrufen.
+      const needsAccess = msg.method === "tools/call";
+      const denied = () => rpcError(msg.id, RPC.INVALID_REQUEST, "IDE access denied");
+      if (needsAccess && !this.allowed(client)) {
+        this.sendTo(client, denied());
+        return;
+      }
       const answer = await dispatchRequest(msg, {
         handlers: this.deps.handlers,
         vaultBase: this.deps.vaultBase,
@@ -232,7 +248,16 @@ export class IdeServer {
         platform: this.deps.platform,
         vaultPaths: this.deps.vaultPaths,
       });
-      if (answer) this.sendTo(client, answer);
+      // Während eines asynchronen Editor- oder Diff-Aufrufs kann die Freigabe erlöschen.
+      if (!answer) return;
+      if (needsAccess && !this.allowed(client)) {
+        this.sendTo(client, denied());
+        return;
+      }
+      if (msg.method === "ping" || msg.method === "tools/list") {
+        this.deps.trace?.("out", JSON.stringify({ ...answer, id: typeof msg.id === "number" ? msg.id : null }));
+      }
+      this.sendTo(client, answer);
     }
   }
 

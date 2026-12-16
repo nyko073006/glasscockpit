@@ -5,6 +5,12 @@
 /** Längste Befehlszeile, die cmd.exe verarbeitet (Zeichen, inklusive Programmname und Leerzeichen). */
 export const CMD_LINE_LIMIT = 8191;
 
+/** Erst die fertige, geschützte Zeile einschließlich des Pfads zu cmd.exe zählt. */
+export function cmdOverflow(file: string, line: string): number | null {
+  const length = file.length + 1 + line.length;
+  return length > CMD_LINE_LIMIT ? length : null;
+}
+
 /** Zeichen, die cmd.exe auswertet (Metazeichen); mit ^ davor verlieren sie ihre Bedeutung. */
 const META_CHARS = /([()\][%!^"`<>&|;, *?])/g;
 

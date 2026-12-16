@@ -7,7 +7,8 @@ import { type App, type Plugin } from "obsidian";
 import { IDE_SELECTION_DEBOUNCE_MS } from "../core/constants";
 import { type Debounced, createDebounce } from "../core/debounce";
 import { VIEW_TYPE_DIFF } from "../core/constants";
-import { clientForSession, sessionForClient } from "../core/ide-clients";
+import { clientForSession, IdeSessionCache, sessionForClient, type IdeClientInfo } from "../core/ide-clients";
+import { ideAllowed, type IdeProvider } from "../core/fcc-access";
 import { atMentionParams } from "../core/ide-protocol";
 import type { Platform } from "../core/platform-path";
 import type { CockpitSettings } from "../core/settings";
@@ -38,7 +39,7 @@ export interface IdeBridgeDeps extends DialogLanguage {
   ptyPid: (sessionId: string) => number | undefined;
   home: string;
   /** Sitzungen mit der pid ihrer PTY (Diff-Ansicht: zu welcher Sitzung gehört eine Verbindung?). */
-  sessions: () => Array<{ id: string; pid: number | undefined }>;
+  sessions: () => Array<{ id: string; pid: number | undefined; provider: IdeProvider | null }>;
   /** Ein Diff wartet: die Sitzung markieren (Frage). */
   attention: (sessionId: string) => void;
 }
@@ -64,6 +65,8 @@ export class IdeBridge {
   private readonly lifecycle: IdeLifecycle<IdeServer>;
   private readonly diff: IdeDiff;
   private readonly tabs: DiffTabs;
+  private readonly sessionCache = new IdeSessionCache();
+  private readonly bindings = new Map<number, { session: string; pid: number; provider: IdeProvider["id"] }>();
 
   private readonly plugin: Plugin;
   private readonly app: App;
@@ -81,7 +84,7 @@ export class IdeBridge {
       show: (req, id) => this.tabs.show(req, id),
       hide: (id) => this.tabs.hide(id),
       attention: (clientId) => this.attentionFor(clientId),
-      clientAlive: (clientId) => clientId === null || (this.server?.clients().some((c) => c.id === clientId) ?? false),
+      clientAlive: (clientId) => this.server?.clients().some(c => c.id === clientId && this.allowClient(c)) ?? false,
       enabled: () => deps.settings().ideDiff && deps.settings().ideBridge,
     });
     this.lifecycle = new IdeLifecycle<IdeServer>({
@@ -97,8 +100,13 @@ export class IdeBridge {
           platform: deps.platform,
           vaultPaths: deps.vaultPaths,
           handlers: { ...this.editor.handlers(), diff: this.diff.handlers() },
+          allowClient: client => this.allowClient(client),
           diffEnabled: () => deps.settings().ideDiff,
-          onClientClose: (clientId) => this.diff.closeClient(clientId),
+          onClientClose: (clientId) => {
+            this.bindings.delete(clientId);
+            this.diff.closeClient(clientId);
+            this.sessionCache.forget(clientId);
+          },
           pid: process.pid,
           isPidAlive: pidAlive,
           newToken: () => randomBytes(16).toString("hex"),
@@ -148,9 +156,37 @@ export class IdeBridge {
 
   /** Server nach der Einstellung starten oder stoppen. Aufrufe laufen nacheinander. */
   async sync(): Promise<void> {
-    await this.lifecycle.sync();
-    // Ist die Diff-Ansicht aus, wartet niemand mehr: offene Diffs gelten als abgelehnt, die Tabs schließen.
+    // Vor dem ersten await auch noch lesende Diffs widerrufen, selbst bei sofortigem Wiedereinschalten.
     if (!this.deps.settings().ideDiff) this.diff.closeAll();
+    else this.closeBlockedDiffs();
+    await this.lifecycle.sync();
+  }
+
+  sessionsChanged(): void {
+    // Nur die Suche verwerfen. Ein gebundener Client darf nicht zu einer anderen PTY wechseln.
+    this.sessionCache.clear();
+    this.closeBlockedDiffs();
+  }
+
+  private closeBlockedDiffs(): void {
+    for (const client of this.server?.clients() ?? []) {
+      if (!this.allowClient(client)) this.diff.closeClient(client.id);
+    }
+  }
+
+  private allowClient(client: IdeClientInfo): boolean {
+    const sessions = this.deps.sessions();
+    const bound = this.bindings.get(client.id);
+    const id = bound?.session ?? this.sessionCache.lookup(client, () => sessionForClient(client, sessions, this.parentOf));
+    const session = sessions.find(s => s.id === id);
+    const settings = this.deps.settings();
+    // claude.cmd hat unter Windows oft keine zuordenbare PTY. Dort gibt es keinen FCC-Start.
+    if (!session) return !bound && this.deps.platform === "win32" && settings.ideBridge;
+    const { pid, provider } = session;
+    if (!provider || pid === undefined) return false;
+    if (bound && (bound.pid !== pid || bound.provider !== provider.id)) return false;
+    if (!bound) this.bindings.set(client.id, { session: session.id, pid, provider: provider.id });
+    return ideAllowed(provider, settings);
   }
 
   /** Erst wenn der Start (oder Stopp) durch ist: Sitzungen beim Laden sollen die Variablen noch bekommen. */
@@ -159,18 +195,18 @@ export class IdeBridge {
   }
 
   /** Variablen für neue Claude-Sitzungen, null solange die Brücke aus ist oder nicht läuft. */
-  env(): Record<string, string> | null {
-    return this.lifecycle.env();
+  env(provider: IdeProvider): Record<string, string> | null {
+    return ideAllowed(provider, this.deps.settings()) ? this.lifecycle.env() : null;
   }
 
   /** Die Auswahl (aktiv, sonst die letzte) als at_mentioned an die Verbindung dieser Sitzung. */
   mention(sessionId: string): MentionResult {
     const server = this.server;
     if (!server || server.port === null) return "off";
+    const client = clientForSession(server.clients(), this.deps.ptyPid(sessionId), this.parentOf);
+    if (!client || !this.allowClient(client) || this.bindings.get(client.id)?.session !== sessionId) return "no-client";
     const target = this.editor.mention();
     if (!target) return "no-selection";
-    const client = clientForSession(server.clients(), this.deps.ptyPid(sessionId), this.parentOf);
-    if (!client) return "no-client";
     return server.send(client.id, "at_mentioned", atMentionParams(target.filePath, target.lineStart, target.lineEnd)) ? "ok" : "no-client";
   }
 
@@ -186,8 +222,8 @@ export class IdeBridge {
     const server = this.server;
     if (clientId === null || !server) return;
     const client = server.clients().find((c) => c.id === clientId);
-    if (!client) return;
-    const session = sessionForClient(client, this.deps.sessions(), this.parentOf);
+    if (!client || !this.allowClient(client)) return;
+    const session = this.bindings.get(client.id)?.session;
     if (session) this.deps.attention(session);
   }
 

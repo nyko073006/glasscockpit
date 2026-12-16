@@ -3,12 +3,12 @@ import { expandHomePath, type Platform } from "./platform-path";
 import { LANGUAGE_SETTINGS, type LanguageSetting, type Reason } from "./i18n";
 import type { Texts } from "./texts/en";
 import {
-  DEFAULT_CLOUD_RETRY_WAIT_SEC,
+  DEFAULT_CLOUD_RETRY_WAIT_SEC, DEFAULT_BUILTIN_FCC, DEFAULT_FCC_PORT, DEFAULT_FCC_AUTO_SERVER, DEFAULT_FCC_IDE_BRIDGE,
   DEFAULT_CUSTOM_COMMANDS, DEFAULT_PROGRAM, DEFAULT_LANGUAGE, DEFAULT_ALERT_BANNER, DEFAULT_ALERT_GAP_MS, DEFAULT_BANNER_SECONDS, DEFAULT_HANDOFF_PREFIX, DEFAULT_BRIEFINGS_DIR, DEFAULT_CONTINUE_PROMPT, DEFAULT_PULL_INTERVAL_MIN, DEFAULT_ALERT_SOUND, DEFAULT_MARK_TAB, DEFAULT_MAX_SESSIONS,
   DEFAULT_NOTIFY_ON_DONE, DEFAULT_NOTIFY_ON_QUESTION, DEFAULT_PROJECTS_ROOT, DEFAULT_SOUND_FILE, DEFAULT_QUIET_WHILE_AGENTS, DEFAULT_QUIET_MAX_AGE_MIN, DEFAULT_SHOW_OPEN_TASKS,
   DEFAULT_SKILL_BUTTONS, DEFAULT_TASKS_FILE, DEFAULT_RESUME_CONVERSATIONS, DEFAULT_REOPEN_AFTER_DISABLE, DEFAULT_FONT_SIZE, DEFAULT_SCROLLBACK, DEFAULT_MIN_CONTRAST, DEFAULT_TAB_SHADOW,
   DEFAULT_TELEGRAM_CHAT_ID, DEFAULT_TELEGRAM_ENV_FILE, DEFAULT_TELEGRAM_IDLE_MIN, DEFAULT_TELEGRAM_ON_DONE, DEFAULT_TELEGRAM_ON_QUESTION,
-  DEFAULT_USAGE_POLL_SEC, DEFAULT_WRITE_TOKENS_FILE, DEFAULT_RESEARCH_SEARCHES, DEFAULT_RESEARCH_MAX_AGE_MIN, DEFAULT_IDE_BRIDGE, DEFAULT_IDE_DIFF, DEFAULT_FILE_LINKS, DEFAULT_FILE_LINKS_CLAUDE_DIRS, DEFAULT_FILE_LINKS_SPACES, DEFAULT_CLEAR_LINK, DEFAULT_CHECK_BEFORE_CLEAR, DEFAULT_WEB_LINKS, DEFAULT_FILE_VIEWER_MAX_MB, DEFAULT_FILE_VIEWER_WIDTH_PCT, DEFAULT_FILE_VIEWER_HEIGHT_PCT, DEFAULT_FILE_VIEWER_FONT_SIZE, DEFAULT_FILE_VIEWER_AUTOCOMPLETE, DEFAULT_FILE_VIEWER_MARKDOWN, DEFAULT_FILE_VIEWER_IMAGES, DEFAULT_FILE_VIEWER_IMAGE_MAX_MB, DEFAULT_FILE_VIEWER_MD_COMMANDS, DEFAULT_FIXED_PROMPT, DEFAULT_SKIP_PERMISSIONS, DEFAULT_CODEX_SKIP_PERMISSIONS, DEFAULT_SMOOTH_SCROLL, DEFAULT_SCROLL_SPEED, DEFAULT_SCROLL_MAX_PER_FRAME,
+  DEFAULT_USAGE_POLL_SEC, DEFAULT_WRITE_TOKENS_FILE, DEFAULT_RESEARCH_SEARCHES, DEFAULT_RESEARCH_MAX_AGE_MIN, DEFAULT_IDE_BRIDGE, DEFAULT_IDE_DIFF, DEFAULT_FILE_LINKS, DEFAULT_FILE_LINKS_CLAUDE_DIRS, DEFAULT_FILE_LINKS_SPACES, DEFAULT_CLEAR_LINK, DEFAULT_CHECK_BEFORE_CLEAR, DEFAULT_WEB_LINKS, DEFAULT_FILE_VIEWER_MAX_MB, DEFAULT_FILE_VIEWER_WIDTH_PCT, DEFAULT_FILE_VIEWER_HEIGHT_PCT, DEFAULT_FILE_VIEWER_FONT_SIZE, DEFAULT_FILE_VIEWER_AUTOCOMPLETE, DEFAULT_FILE_VIEWER_MARKDOWN, DEFAULT_FILE_VIEWER_IMAGES, DEFAULT_FILE_VIEWER_IMAGE_MAX_MB, DEFAULT_FILE_VIEWER_MD_COMMANDS, DEFAULT_PROVIDER_FOOTER, DEFAULT_STATUSLINE_WARNING, DEFAULT_FIXED_PROMPT, DEFAULT_SKIP_PERMISSIONS, DEFAULT_CODEX_SKIP_PERMISSIONS, DEFAULT_SMOOTH_SCROLL, DEFAULT_SCROLL_SPEED, DEFAULT_SCROLL_MAX_PER_FRAME,
   DEFAULT_CLAUDE_EXCLUSION, DEFAULT_CLAUDE_EXCLUSION_SANDBOX,
   DEFAULT_TODAY_BRIEFING, DEFAULT_TASKS_ADD_HEADING, DEFAULT_REMINDERS_ENABLED, DEFAULT_REMINDERS_LISTS, DEFAULT_REMINDERS_OVERDUE, DEFAULT_REMINDERS_INTERVAL_MIN,
   DASHBOARD_LAYOUTS, DEFAULT_DASHBOARD_LAYOUT, COCKPIT_CROPS, DEFAULT_COCKPIT_CROP, NEW_SESSION_ORDERS, DEFAULT_NEW_SESSION_ORDER, DEFAULT_HIDDEN_PROJECT_DIRS, DEFAULT_EXTRA_PROJECT_DIRS,
@@ -27,14 +27,16 @@ export type { LanguageSetting } from "./i18n";
 export interface RadarEntry { name: string; stateFile: string }
 
 export interface CockpitSettings {
-  customCommands: CustomCommand[]; defaultProgram: string;
+  fccPort: number;
+  fccAutoServer: boolean;
+  customCommands: CustomCommand[]; defaultProgram: string; defaultBuiltinFcc: boolean;
   language: LanguageSetting; projectsRoot: string; newSessionOrder: NewSessionOrder; hiddenProjectDirs: string; extraProjectDirs: string; maxSessions: number; reopenAfterDisable: boolean; notifyOnDone: boolean; notifyOnQuestion: boolean;
   quietWhileAgents: boolean; quietMaxAgeMin: number; showOpenTasks: boolean;
   markTab: boolean; alertSound: boolean; alertBanner: boolean; soundFile: string; alertGapMs: number; bannerSeconds: number;
   briefingsDir: string; pullIntervalMin: number; cloudRetryWaitSec: number; continuePrompt: string;
   tasksFile: string; skillButtons: number; usagePollSec: number; writeTokensFile: boolean;
-  resumeConversations: boolean; fixedPrompt: boolean; smoothScroll: boolean; scrollSpeed: number; scrollMaxPerFrame: number; skipPermissions: boolean; codexSkipPermissions: boolean; claudeExclusion: boolean; claudeExclusionSandbox: boolean; fontSize: number; scrollback: number; minimumContrast: number; tabShadow: boolean;
-  ideBridge: boolean; ideDiff: boolean; handoffPrefix: string;
+  resumeConversations: boolean; providerFooter: boolean; statuslineWarning: boolean; fixedPrompt: boolean; smoothScroll: boolean; scrollSpeed: number; scrollMaxPerFrame: number; skipPermissions: boolean; codexSkipPermissions: boolean; claudeExclusion: boolean; claudeExclusionSandbox: boolean; fontSize: number; scrollback: number; minimumContrast: number; tabShadow: boolean;
+  ideBridge: boolean; fccIdeBridge: boolean; ideDiff: boolean; handoffPrefix: string;
   fileLinks: boolean; fileLinksClaudeDirs: boolean; fileLinksSpaces: boolean; clearLink: boolean; checkBeforeClear: boolean; webLinks: boolean; fileViewerMaxMb: number; fileViewerWidthPct: number; fileViewerHeightPct: number; fileViewerFontSize: number; fileViewerAutocomplete: boolean;
   fileViewerImages: boolean; fileViewerImageMaxMb: number; fileViewerMarkdown: boolean; fileViewerMdText: string; fileViewerMdCode: string; fileViewerMdCommand: string; fileViewerMdHeading: string;
   fileViewerMdLink: string; fileViewerMdMarker: string; fileViewerMdFrontmatter: string; fileViewerMdCommands: string;
@@ -59,11 +61,14 @@ export const DEFAULT_SETTINGS: CockpitSettings = {
   language: DEFAULT_LANGUAGE,
   customCommands: DEFAULT_CUSTOM_COMMANDS,
   defaultProgram: DEFAULT_PROGRAM,
+  defaultBuiltinFcc: DEFAULT_BUILTIN_FCC,
   projectsRoot: DEFAULT_PROJECTS_ROOT,
   newSessionOrder: DEFAULT_NEW_SESSION_ORDER,
   hiddenProjectDirs: DEFAULT_HIDDEN_PROJECT_DIRS,
   extraProjectDirs: DEFAULT_EXTRA_PROJECT_DIRS,
   maxSessions: DEFAULT_MAX_SESSIONS,
+  fccPort: DEFAULT_FCC_PORT,
+  fccAutoServer: DEFAULT_FCC_AUTO_SERVER,
   reopenAfterDisable: DEFAULT_REOPEN_AFTER_DISABLE,
   notifyOnDone: DEFAULT_NOTIFY_ON_DONE,
   notifyOnQuestion: DEFAULT_NOTIFY_ON_QUESTION,
@@ -85,6 +90,8 @@ export const DEFAULT_SETTINGS: CockpitSettings = {
   usagePollSec: DEFAULT_USAGE_POLL_SEC,
   writeTokensFile: DEFAULT_WRITE_TOKENS_FILE,
   resumeConversations: DEFAULT_RESUME_CONVERSATIONS,
+  providerFooter: DEFAULT_PROVIDER_FOOTER,
+  statuslineWarning: DEFAULT_STATUSLINE_WARNING,
   fixedPrompt: DEFAULT_FIXED_PROMPT,
   smoothScroll: DEFAULT_SMOOTH_SCROLL,
   scrollSpeed: DEFAULT_SCROLL_SPEED,
@@ -98,6 +105,7 @@ export const DEFAULT_SETTINGS: CockpitSettings = {
   minimumContrast: DEFAULT_MIN_CONTRAST,
   tabShadow: DEFAULT_TAB_SHADOW,
   ideBridge: DEFAULT_IDE_BRIDGE,
+  fccIdeBridge: DEFAULT_FCC_IDE_BRIDGE,
   ideDiff: DEFAULT_IDE_DIFF,
   fileLinks: DEFAULT_FILE_LINKS,
   fileLinksClaudeDirs: DEFAULT_FILE_LINKS_CLAUDE_DIRS,
@@ -274,10 +282,14 @@ const CHECKS: { [K in keyof CockpitSettings]: Check } = {
     const names = v.map(({ name }) => name.trim().toLowerCase());
     return new Set(names).size === names.length ? null : (t) => t["settings.program.duplicate"];
   },
+  defaultBuiltinFcc: flag,
   defaultProgram: (v) => typeof v === "string" && v.trim() !== "" ? null : REASON.nonEmpty,
   projectsRoot: text,
   newSessionOrder: (v) => ((NEW_SESSION_ORDERS as readonly unknown[]).includes(v) ? null : choiceReason(NEW_SESSION_ORDERS)),
   maxSessions: intIn(...RANGES.maxSessions),
+  // Ein ungültiger Port darf beim Laden nicht auf einen anderen Dienst geklemmt werden.
+  fccPort: intIn(1, 65535),
+  fccAutoServer: flag,
   notifyOnDone: flag,
   notifyOnQuestion: flag,
   quietWhileAgents: flag,
@@ -302,6 +314,8 @@ const CHECKS: { [K in keyof CockpitSettings]: Check } = {
   usagePollSec: intIn(...RANGES.usagePollSec),
   writeTokensFile: flag,
   resumeConversations: flag,
+  providerFooter: flag,
+  statuslineWarning: flag,
   fixedPrompt: flag,
   smoothScroll: flag,
   scrollSpeed: numIn(...RANGES.scrollSpeed),
@@ -316,6 +330,7 @@ const CHECKS: { [K in keyof CockpitSettings]: Check } = {
   minimumContrast: numIn(...RANGES.minimumContrast),
   tabShadow: flag,
   ideBridge: flag,
+  fccIdeBridge: flag,
   ideDiff: flag,
   fileLinks: flag,
   fileLinksClaudeDirs: flag,

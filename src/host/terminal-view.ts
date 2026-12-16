@@ -3,12 +3,16 @@ import type { Texts } from "../core/texts/en";
 import { ItemView, type Menu, Notice, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { ATTENTION_OSC, type AttentionSignal, bannerText, claudeIdChange, doneIsQuiet, markedTitle, parseSignal, react, repeatsQuestion } from "../core/attention";
 import type { ActivitySignal } from "../core/session-activity";
-import { CLEAR_INSERT } from "../core/clear-link";
-import { CSS_PREFIX, DIAG_SNAPSHOT_MS, TRANSCRIPT_POLL_MS, TRANSCRIPT_SETTLE_MS, TRANSCRIPT_SETTLE_STEP_MS, VIEW_TYPE_TERMINAL } from "../core/constants";
+import { buildSubmit } from "../core/send";
+import { CSS_PREFIX, DIAG_SNAPSHOT_MS, PROVIDER_POLL_MS, TRANSCRIPT_POLL_MS, TRANSCRIPT_SETTLE_MS, TRANSCRIPT_SETTLE_STEP_MS, VIEW_TYPE_TERMINAL } from "../core/constants";
 import type { PaneProbe, ViewDiagnosis } from "../core/diagnose";
 import { classifyLoadError } from "../core/load-error";
 import type { SessionHandle, SessionManager } from "../core/session-manager";
-import { type Change, type SessionRecord, claudeIdOf, isClaudeLike, hasSignals, sessionTabTitle } from "../core/session-model";
+import { type Change, type SessionRecord, claudeIdOf, conversationId, isClaudeLike, sessionTabTitle } from "../core/session-model";
+import { isFccKind, providerFor, type Provider } from "../core/providers";
+import { contextLevel, emptyStatus, type ProviderStatus } from "../core/provider-status";
+import { ProviderFooter, type FooterState } from "./provider-footer";
+import type { ProviderStatusSource } from "./provider-status";
 import { readSessionId } from "../core/session-state";
 import { shortPath } from "../core/claude-launch";
 import { effectiveSoundFile, type CockpitSettings } from "../core/settings";
@@ -27,7 +31,8 @@ import { RenameModal } from "./rename-modal";
 import type { TerminalOptions } from "../core/terminal-options";
 import { TerminalPane } from "./terminal-pane";
 import { ClearLinkProvider } from "./clear-link";
-import { type ClearGuardState, guardedClearInsert } from "./clear-guard";
+import { type ProviderAction, type ProviderActionResult, runProviderAction, writeSessionSteps } from "./provider-actions";
+import type { AutoHandoffHost } from "./auto-handoff";
 import { ChoiceModal } from "./file-viewer-modal";
 import { evaluateHandoffCheck, type HandoffCheck } from "../core/handoff-check";
 import { FileLinkProvider, type LinkTarget, UrlLinkProvider } from "./file-links";
@@ -44,6 +49,11 @@ export interface TerminalDeps {
   ptyFactory: NodePtyFactory;
   /** Was für eine fehlende Sitzung gestartet wird: Shell oder claude. */
   plan: (sessionId: string) => Promise<SpawnPlan>;
+  showHelp: (id: string) => void;
+  statuslineWarningOn: () => boolean;
+  updateStatusline?: () => void;
+  providerStatus: Pick<ProviderStatusSource, "read" | "retain">;
+  codexSignalsAvailable: (id: string) => boolean;
   codexStarted?: (id: string, plan: Extract<SpawnPlan, { ok: true }>) => void;
   /** Vault-Basispfad für Notizen, die aus der Dateiliste hereingezogen werden. */
   vaultBase: () => string | null;
@@ -81,12 +91,21 @@ export interface TerminalDeps {
   openPath: (target: LinkTarget, refocus: () => void) => void;
   /** Übergabe-Check einer Sitzung (Nachtrag 43j), null bei Shell oder unbekannter Sitzung. */
   handoffCheck: (sessionId: string) => Promise<HandoffCheck | null>;
-  /** Automatische Übergabe (Abend 54): Fertig, Tasteneingabe und eingefügter Text je Sitzung. Fehlt in Test-Attrappen. */
-  autoHandoff?: {
-    done: (sessionId: string) => void;
-    userInput: (sessionId: string, data: string) => void;
-    pluginInsert: (sessionId: string) => void;
-  };
+  handoffAvailable?: (sessionId: string) => boolean;
+  /** Eingabestatus je Sitzung, unabhängig vom Schalter für die automatische Übergabe. */
+  autoHandoff?: Pick<AutoHandoffHost,
+    "done" | "userInput" | "pluginInsert" | "pluginSend" | "startInput" | "inputBinding" | "inputClean" | "inputRevision">;
+}
+
+interface FooterBinding {
+  root: HTMLElement;
+  footer: ProviderFooter;
+  provider: Provider;
+  record: SessionRecord;
+  status: ProviderStatus;
+  release: () => void;
+  reading: boolean;
+  timer: { win: Window; id: number } | null;
 }
 
 /** Was zur Laufzeit am Leaf hängt, aber nicht in obsidian.d.ts steht. */
@@ -115,6 +134,9 @@ export class TerminalView extends ItemView {
   private snapshotTimer: number | null = null;
   // Codeblock-Leiste (nur Claude-Sitzungen).
   private bar: CodeBlockBar | null = null;
+  private footer: FooterBinding | null = null;
+  private footerDisposed = false;
+  private connection = 0;
   // Blöcke der letzten Antwort, wie zuletzt gezeichnet: Beim Neuzeichnen ohne neuen Stand (Einstellung, Sitzungswechsel) nötig.
   private barBlocks: CodeBlock[] = [];
   private reader: TranscriptReader | null = null;
@@ -130,8 +152,6 @@ export class TerminalView extends ItemView {
   private unbindSettings: (() => void) | null = null;
   private unbindLinks: (() => void) | null = null;
   private unbindClearLink: (() => void) | null = null;
-  /** Laufzustand der /clear-Rückfrage dieser View (Nachtrag 43j). */
-  private readonly clearGuard: ClearGuardState = { busy: false };
   private unbindWebLink: (() => void) | null = null;
   private unbindWheel: (() => void) | null = null;
   // Benachrichtigung (nur Claude-Sitzungen).
@@ -152,6 +172,67 @@ export class TerminalView extends ItemView {
 
   private get t() { return this.deps.texts?.() ?? texts("de"); }
 
+  /** Link und Fußleiste arbeiten nur mit der beim Klick gebundenen Sitzung. */
+  async providerAction(action: ProviderAction): Promise<ProviderActionResult> {
+    const { sessionId: id, handle, pane } = this;
+    const input = this.deps.autoHandoff;
+    const record = id && this.deps.record(id);
+    if (!id || !handle || !pane || !input || !record) return "blocked";
+    const provider = providerFor(record.kind);
+    if (!provider) return "blocked";
+    const conversation = conversationId(record);
+    const current = () => {
+      const now = this.deps.record(id);
+      return this.sessionId === id && this.handle === handle && this.pane === pane && handle.isCurrent()
+        && now?.kind === record.kind && conversationId(now) === conversation;
+    };
+    const questionOpen = () => this.deps.activity.lastSignal(id) === "question";
+    const handoffAvailable = () => this.deps.handoffAvailable?.(id) === true;
+    let measurements: HandoffCheck["input"];
+    const result = await runProviderAction(action, {
+      provider, binding: input.inputBinding(id), current, questionOpen, handoffAvailable,
+      clean: () => input.inputClean(id),
+      revision: () => input.inputRevision(id),
+      checkEnabled: () => this.deps.settings().checkBeforeClear,
+      check: async () => {
+        const check = await this.deps.handoffCheck(id);
+        measurements = check?.input;
+        return check;
+      },
+      confirm: gaps => this.confirmReset(gaps, measurements, provider.reset === "/new "),
+      insert: text => {
+        handle.write(text);
+        input.pluginInsert(id);
+        pane.focus();
+      },
+      submit: text => writeSessionSteps(id, handle, buildSubmit(text), input,
+        () => current() && !questionOpen() && handoffAvailable()),
+      texts: () => this.t,
+      notify: message => void new Notice(message),
+    });
+    if (result === "cancelled" && current()) pane.focus();
+    return result;
+  }
+
+  private confirmReset(gaps: string[], input: HandoffCheck["input"], newChat: boolean): Promise<boolean> {
+    return new Promise(resolve => {
+      const modal = new ChoiceModal(this.app, t => t[newChat ? "provider.newTitle" : "dialog.clearTitle"], t => {
+        const current = input ? evaluateHandoffCheck(input, t).gaps : gaps;
+        return t["dialog.clearMessage"] + current.map(g => "– " + g).join("\n");
+      }, [
+        { label: t => t["dialog.cancel"], action: () => resolve(false) },
+        { label: t => t[newChat ? "provider.newAction" : "dialog.clear"], warning: true, action: () => resolve(true) },
+      ], this.deps);
+      const close = modal.onClose.bind(modal);
+      modal.onClose = () => {
+        close();
+        // ChoiceModal schließt vor der Knopfaktion. Erst danach gilt Schließen ohne Wahl als Abbruch.
+        queueMicrotask(() => resolve(false));
+      };
+      modal.open();
+    });
+  }
+
   getViewType(): string {
     return VIEW_TYPE_TERMINAL;
   }
@@ -159,8 +240,16 @@ export class TerminalView extends ItemView {
   getDisplayText(): string {
     const record = this.sessionId ? this.deps.record(this.sessionId) : null;
     const open = this.deps.settings().showOpenTasks ? this.openTasks : 0;
-    if (record && this.sessionId) return markedTitle(sessionTabTitle(record), this.attention, open);
+    if (record && this.sessionId) return markedTitle(this.tabTitle(record), this.attention, open);
     return markedTitle(this.title ?? "Glasscockpit Terminal", this.attention, open);
+  }
+
+  private tabTitle(record: SessionRecord): string {
+    if (isFccKind(record.kind) && !this.deps.settings().providerFooter) {
+      const targets = this.footer?.record.id === record.id ? this.footer.status.targets : null;
+      return `FCC · ${targets?.join(", ") || this.t["fcc.targetUnknown"]} · ${record.name}`;
+    }
+    return sessionTabTitle(record);
   }
 
   getIcon(): string {
@@ -242,6 +331,9 @@ export class TerminalView extends ItemView {
     // Pop-out: der Poll-Timer gehört zum Fenster und zieht mit um.
     this.unbindMigrate = this.contentEl.onWindowMigrated(() => {
       if (this.pollTimer !== null) this.startPoll();
+      this.syncFooter();
+      this.pane?.updateInset();
+      this.pane?.fit();
       this.bindWindowFocus();
     });
     this.bindWindowFocus();
@@ -286,31 +378,7 @@ export class TerminalView extends ItemView {
           return this.deps.settings().clearLink && isClaudeLike(kind);
         },
         hasSelection: () => pane.hasSelection(),
-        // Wie Tippen in die PTY der angeklickten Sitzung (SessionHandle dieser View), nicht über das Ziel der jüngsten Sitzung
-        // (sendToActive): ein Klick in einem Split gehört dem Split, in dem geklickt wurde.
-        // Nachtrag 43j: Mit Check vor dem Einfügen (Einstellung Vor /clear prüfen); Rückfrage nur bei roter Übergabe.
-        insert: () => {
-          const insert = (): void => {
-            this.handle?.write(CLEAR_INSERT);
-            if (this.sessionId !== null) this.deps.autoHandoff?.pluginInsert(this.sessionId);
-            this.pane?.focus();
-          };
-          void guardedClearInsert({
-            enabled: () => this.deps.settings().checkBeforeClear,
-            check: () => (this.sessionId ? this.deps.handoffCheck(this.sessionId) : Promise.resolve(null)),
-            confirm: (gaps, onYes, input) => {
-              new ChoiceModal(this.app, t => t["dialog.clearTitle"], t => {
-                const current = input ? evaluateHandoffCheck(input, t).gaps : gaps;
-                return t["dialog.clearMessage"] + current.map(g => "– " + g).join("\n");
-              }, [
-                { label: t => t["dialog.cancel"], action: () => this.pane?.focus() },
-                { label: t => t["dialog.clear"], warning: true, action: onYes },
-              ], this.deps).open();
-            },
-            insert,
-            log: (m) => console.warn(`[glasscockpit] ${m}`),
-          }, this.clearGuard);
-        },
+        insert: () => { void this.providerAction("reset"); },
       }),
     );
     // Weblinks per Cmd+Klick, unter Windows Ctrl+Klick (Nachtrag 43h), als letzter Provider: Pfade und /clear behalten bei
@@ -344,6 +412,7 @@ export class TerminalView extends ItemView {
     // Schriftgröße und Scrollback wirken sofort auf offene Panes; ein leeres Handoff-Präfix blendet den festen Knopf sofort aus.
     // Höchstalter und Anzeige der Hintergrundaufgaben (Abend 28) wirken sofort auf den Tab-Titel.
     this.unbindSettings = this.deps.onSettingsChange(() => {
+      this.syncFooter();
       this.pane?.applyOptions(this.terminalOptions());
       if (this.reader) this.renderBar();
       this.updateOpenTasks();
@@ -356,6 +425,7 @@ export class TerminalView extends ItemView {
       if (id === null || id === this.sessionId) {
         this.refreshTitle();
         this.syncReader();
+        this.syncFooter();
       }
     });
     // Doppelklick auf den Tab-Titel oder die Kopfzeile benennt um. registerDomEvent meldet beim Schließen ab.
@@ -370,10 +440,18 @@ export class TerminalView extends ItemView {
     // Aufmerksamkeitsmarkierung weg, sobald der Tab aktiv wird.
     this.registerEvent(
       this.app.workspace.on("active-leaf-change", (active) => {
-        if (active === this.leaf) this.clearAttention();
+        if (active === this.leaf) {
+          this.clearAttention();
+          this.pane?.updateInset();
+          this.pane?.fit();
+        }
       }),
     );
-    this.registerEvent(this.app.workspace.on("css-change", () => this.pane?.refreshAppearance()));
+    this.registerEvent(this.app.workspace.on("css-change", () => {
+      this.pane?.refreshAppearance();
+      this.pane?.updateInset();
+      this.pane?.fit();
+    }));
     // Die Statusleiste kann sich mit dem Layout verschieben (Seitenleisten, Pop-out, Tabs).
     this.registerEvent(this.app.workspace.on("layout-change", () => this.pane?.updateInset()));
     // Kam setState vor onOpen, fehlte die Pane: jetzt verbinden.
@@ -382,6 +460,7 @@ export class TerminalView extends ItemView {
 
   async onClose(): Promise<void> {
     this.leave();
+    this.disposeFooter();
     this.unbindMigrate?.();
     this.unbindMigrate = null;
     this.unbindWindowFocus();
@@ -545,12 +624,12 @@ export class TerminalView extends ItemView {
     return this.sessionId;
   }
 
-  /** Die Claude-ID (nicht die Cockpit-id), wenn hier Claude Code läuft, sonst null (Shell oder keine Sitzung). */
+  /** Gesprächs-ID für den Transkript-Leser, bei Sitzungen ohne Transkript null. */
   claudeSessionId(): string | null {
     const id = this.sessionId;
-    if (!id || !isClaudeLike(this.deps.manager.meta(id)?.kind)) return null;
+    if (!id || !providerFor(this.deps.manager.meta(id)?.kind)?.transcript) return null;
     const record = this.deps.record(id);
-    return record ? claudeIdOf(record) : id;
+    return record ? conversationId(record) : id;
   }
 
   private terminalOptions(): TerminalOptions {
@@ -571,18 +650,140 @@ export class TerminalView extends ItemView {
     };
   }
 
+  /** Zuerst Platz reservieren. Erst der angeschlossene Griff bestimmt Kanal und Gespräch. */
+  private syncFooter(beforeSpawn = false): void {
+    const id = this.sessionId;
+    const record = id ? this.deps.record(id) : null;
+    const provider = providerFor(record?.kind);
+    const visible = this.deps.settings().providerFooter;
+    // Bei FCC bleibt ohne Leiste die Zielanzeige im Titel an denselben Poll gebunden.
+    if (this.footerDisposed || !this.pane || !record || !provider || (!visible && !isFccKind(record.kind))
+        || (!beforeSpawn && !this.handle)) {
+      this.clearFooter();
+      return;
+    }
+    const conversation = conversationId(record);
+    let binding = this.footer;
+    if (!binding || binding.record.id !== record.id || binding.record.kind !== record.kind) {
+      this.clearFooter();
+      const root = this.contentEl.ownerDocument.createElement("div");
+      root.className = `${CSS_PREFIX}provider-footer`;
+      const footer = new ProviderFooter(root, {
+        run: action => void this.providerAction(action),
+        help: () => this.deps.showHelp(record.id),
+        update: this.deps.updateStatusline,
+      }, () => this.t);
+      binding = this.footer = {
+        root, footer, provider, record: { ...record }, status: emptyStatus(conversation),
+        release: this.deps.providerStatus.retain(record), reading: false, timer: null,
+      };
+    } else if (conversationId(binding.record) !== conversation) {
+      // Neuer Abruf, dieselbe Leiste. Auch bei A → B → A bleiben alte Ergebnisse an der alten Bindung.
+      if (binding.timer) binding.timer.win.clearInterval(binding.timer.id);
+      binding = this.footer = {
+        ...binding, record: { ...record }, status: emptyStatus(conversation), reading: false, timer: null,
+      };
+    }
+    if (visible && !binding.root.parentNode) {
+      this.contentEl.append(binding.root);
+      this.pane.setInsetTarget(binding.root);
+    } else if (!visible && binding.root.parentNode) {
+      binding.root.remove();
+      this.pane.setInsetTarget(null);
+    }
+    this.renderFooter(binding);
+
+    const win = this.contentEl.win;
+    const running = this.handle?.isCurrent();
+    if (binding.timer && (!running || binding.timer.win !== win)) {
+      binding.timer.win.clearInterval(binding.timer.id);
+      binding.timer = null;
+    }
+    if (running && !binding.timer) {
+      const poll = () => void this.pollFooter(binding);
+      binding.timer = { win, id: win.setInterval(poll, PROVIDER_POLL_MS) };
+      poll();
+    }
+  }
+
+  private async pollFooter(binding: FooterBinding): Promise<void> {
+    if (this.footer !== binding || binding.reading || !this.handle?.isCurrent()) return;
+    binding.reading = true;
+    const id = conversationId(binding.record);
+    try {
+      const status = await this.deps.providerStatus.read(binding.record, Date.now());
+      if (status.conversationId === id) binding.status = status;
+    } catch {
+      binding.status = { ...emptyStatus(id), limitState: "error" };
+    } finally {
+      binding.reading = false;
+    }
+    if (this.footer === binding && this.handle?.isCurrent()) this.renderFooter(binding);
+  }
+
+  private renderFooter(binding: FooterBinding): void {
+    const { provider, record, status } = binding;
+    const { id } = record;
+    const t = this.t;
+    const nowMs = Date.now();
+    const level = contextLevel(status, this.deps.settings(), nowMs);
+    const disabled: FooterState["disabled"] = {};
+    if (!this.handle?.isCurrent()) {
+      const reason = this.handle ? t["cockpit.lamp.dead"] : t["cockpit.reading"];
+      disabled.handoff = disabled.reset = disabled.signals = disabled.warning = disabled.help = reason;
+    } else {
+      const windows = hostPlatform() === "win32";
+      if (!provider.handoff) disabled.handoff = t["footer.noHandoff"];
+      else if (windows) disabled.handoff = t["footer.windowsHandoff"];
+      else if (!this.deps.handoffAvailable?.(id)) disabled.handoff = t["handoff.transfer.channel-unavailable"];
+      if (provider.signals === "hook-file") {
+        if (windows) disabled.signals = t["footer.windowsSignals"];
+        else if (!this.deps.codexSignalsAvailable(id)) disabled.signals = t["footer.noSignals"];
+      }
+      if (!provider.contextWarning) disabled.warning = t["footer.noWarning"];
+      else if (level === "unknown") disabled.warning = status.tokens === null ? t["footer.noContext"] : t["footer.stale"];
+    }
+    if (!this.deps.settings().providerFooter) {
+      this.refreshTitle();
+      return;
+    }
+    binding.footer.render({
+      provider, nowMs, level, disabled, status: {
+        ...status, signal: this.deps.activity.lastSignal(id),
+        outdatedScript: this.deps.statuslineWarningOn() && status.outdatedScript,
+      },
+    });
+  }
+
+  private clearFooter(): void {
+    const binding = this.footer;
+    if (!binding) return;
+    this.footer = null;
+    if (binding.timer) binding.timer.win.clearInterval(binding.timer.id);
+    binding.release();
+    binding.footer.dispose();
+    binding.root.remove();
+    this.pane?.setInsetTarget(null);
+  }
+
+  disposeFooter(): void {
+    this.footerDisposed = true;
+    this.clearFooter();
+  }
+
   /** Spawnt nur, wenn die Sitzung fehlt, hängt dann per attach an (Replay, danach live). */
   private async connect(id: string): Promise<void> {
     const { manager, tracker, ptyFactory } = this.deps;
     if (!this.pane) return;
     // Sofort anmelden: Ein Verschieben verwirft so den Timer der alten View.
+    const connection = ++this.connection;
     tracker.open(id);
     this.tracked = id;
 
     if (!manager.has(id)) {
       const loaded = await ptyFactory.prepare();
       // Während des Ladens kann die View geschlossen oder umgestellt worden sein.
-      if (!this.pane || this.sessionId !== id) return;
+      if (!this.pane || this.sessionId !== id || connection !== this.connection) return;
       if (!loaded.ok) {
         const xattr = loaded.xattr ? `\n${loaded.xattr}` : "";
         this.showError(loaded.error.message + xattr);
@@ -592,17 +793,22 @@ export class TerminalView extends ItemView {
       let transferredSignals = false;
       let created = false;
       try {
-        if (!this.pane || this.sessionId !== id) return;
+        if (!this.pane || this.sessionId !== id || connection !== this.connection) return;
         if (!plan.ok) {
           this.showError(plan.message);
           return;
         }
+        if (plan.beforeSpawn && (!await plan.beforeSpawn() || !this.pane || this.sessionId !== id || connection !== this.connection)) return;
+        this.syncFooter(true);
         // fit vor spawn: Shell oder claude startet gleich in der richtigen Größe.
         this.pane.fit();
         const { cols, rows } = startSize(this.pane.fittedSize());
-        if (plan.beforeSpawn && (!await plan.beforeSpawn() || !this.pane || this.sessionId !== id)) return;
         const spawned = manager.spawn({ id, ...plan.spawn, cols, rows, meta: plan.meta });
         if (!spawned.ok) {
+          if (isFccKind(plan.meta.kind)) {
+            this.showError(this.t["fcc.failed"]);
+            return;
+          }
           if (plan.handoffPrivate) {
             this.showError((this.deps.texts?.() ?? texts("de"))["main.startFailed"]);
             return;
@@ -619,13 +825,15 @@ export class TerminalView extends ItemView {
           return;
         }
         created = spawned.created;
-        if (spawned.created && plan.meta.kind === "codex" && this.deps.codexStarted) {
+        if (created) this.deps.autoHandoff?.startInput(id);
+        if (spawned.created && providerFor(plan.meta.kind)?.signals === "hook-file" && this.deps.codexStarted) {
           this.deps.codexStarted(id, plan);
           transferredSignals = true;
         }
         // Graue Zeile vor der Claude-Ausgabe (die PTY liefert ihre Daten erst später).
         if (plan.notice) this.pane.write(grayLine(plan.notice));
       } finally {
+        if (!this.handle && this.sessionId === id && !manager.has(id)) this.clearFooter();
         // Der reservierte Limit-Platz ist ab jetzt durch die laufende PTY gedeckt (oder der Start ist gescheitert).
         if (plan.ok) {
           try {
@@ -640,8 +848,9 @@ export class TerminalView extends ItemView {
 
     const pane = this.pane;
     const handle = manager.handle(id);
-    if (!pane || !handle || this.sessionId !== id) return;
+    if (!pane || !handle || this.sessionId !== id || connection !== this.connection) return;
     this.handle = handle;
+    this.syncFooter();
     this.setTitle(manager.meta(id)?.title ?? null);
 
     let replay = true;
@@ -660,7 +869,10 @@ export class TerminalView extends ItemView {
         this.viewChunks++;
         pane.write(chunk);
       }),
-      handle.onExit((exitCode) => pane.write(sessionEndedLine(exitCode, this.t))),
+      handle.onExit((exitCode) => {
+        pane.write(sessionEndedLine(exitCode, this.t));
+        this.syncFooter();
+      }),
       pane.onInput((input) => {
         handle.write(input);
         this.deps.autoHandoff?.userInput(id, input);
@@ -677,7 +889,7 @@ export class TerminalView extends ItemView {
 
     const kind = manager.meta(id)?.kind;
     // OSC 777 ist Claudes Signaltransport. Codex-Signale kommen über die Signaldatei.
-    if (hasSignals(kind) && isClaudeLike(kind)) {
+    if (providerFor(kind)?.signals === "osc") {
       // Fremde OSC 777 (ohne cockpit:) gibt false zurück, xterm verarbeitet sie weiter.
       this.unsubscribe.push(
         pane.onOsc(ATTENTION_OSC, (data) => {
@@ -706,7 +918,10 @@ export class TerminalView extends ItemView {
 
   /** Löst die View von ihrer Sitzung. Die Sitzung selbst beendet der Tracker nach der Schonfrist. */
   private leave(): void {
+    this.connection++;
     for (const stop of this.unsubscribe.splice(0)) stop();
+    this.handle = null;
+    this.clearFooter();
     this.stopPoll();
     this.reader = null;
     this.readerId = null;
@@ -719,7 +934,6 @@ export class TerminalView extends ItemView {
     this.snapshotTimer = null;
     if (this.tracked) this.deps.tracker.close(this.tracked);
     this.tracked = null;
-    this.handle = null;
     this.title = null;
     this.viewChunks = 0;
     this.replayChars = 0;
@@ -732,6 +946,7 @@ export class TerminalView extends ItemView {
   }
 
   codexAttention(signal: AttentionSignal | "idle"): void {
+    if (!this.sessionId || providerFor(this.deps.record(this.sessionId)?.kind)?.signals !== "hook-file") return;
     if (signal === "idle") this.clearAttention();
     else this.onAttention(signal);
   }
@@ -900,7 +1115,7 @@ export class TerminalView extends ItemView {
     leaf.updateHeader?.();
     const id = this.sessionId;
     const record = id ? this.deps.record(id) : null;
-    const full = id && record ? `${sessionTabTitle(record)} · ${shortPath(record.cwd, this.deps.home, hostPlatform())}` : this.getDisplayText();
+    const full = id && record ? `${this.tabTitle(record)} · ${shortPath(record.cwd, this.deps.home, hostPlatform())}` : this.getDisplayText();
     (this as { titleEl?: HTMLElement }).titleEl?.setText(full);
     leaf.tabHeaderEl?.setAttr("aria-label", full);
   }

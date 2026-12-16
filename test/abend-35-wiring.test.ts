@@ -34,11 +34,17 @@ describe("Abend 35: Klick auf /clear verkabelt", () => {
 
   it("der Klick schreibt über das SessionHandle dieser View und fokussiert, nie über das Ziel der jüngsten Sitzung (Kommentare zählen nicht)", () => {
     expect(start).toBeGreaterThanOrEqual(0);
-    expect(block).toMatch(/const insert = \(\): void => \{\s*this\.handle\?\.write\(CLEAR_INSERT\);\s*(?:if \(this\.sessionId !== null\) this\.deps\.autoHandoff\?\.pluginInsert\(this\.sessionId\);\s*)?this\.pane\?\.focus\(\);\s*\};/);
-    // Nachtrag 43j: der Klick läuft über den Wächter, mit der View-eigenen Laufzustand und der frisch gelesenen Einstellung.
-    expect(block).toMatch(/guardedClearInsert\(\{[\s\S]*?enabled: \(\) => this\.deps\.settings\(\)\.checkBeforeClear,[\s\S]*?\}, this\.clearGuard\);/);
-    expect(block).not.toMatch(/sendToActive|deliver/);
-    expect(view).toMatch(/import \{ CLEAR_INSERT \} from "\.\.\/core\/clear-link";/);
+    const action = method(view, "async providerAction(");
+    const common = read("src/host/provider-actions.ts");
+    expect(block).toContain('void this.providerAction("reset")');
+    expect(action).toContain("runProviderAction(action, {");
+    expect(action).toContain("binding: input.inputBinding(id)");
+    expect(action).toContain("this.sessionId === id && this.handle === handle");
+    expect(action).toContain("checkEnabled: () => this.deps.settings().checkBeforeClear");
+    expect(action).toMatch(/insert: text => \{\s*handle\.write\(text\);\s*input\.pluginInsert\(id\);\s*pane\.focus\(\);/);
+    expect(common).toContain("await guardedClearInsert(");
+    expect(common).toContain("d.insert(d.provider.reset)");
+    expect(block + action + common).not.toMatch(/sendToActive|deliver/);
   });
 
   it("enabled liest die Einstellung frisch, verlangt eine Sitzung und schließt Shell aus", () => {

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import esbuild from "esbuild";
 import { EXTERNAL } from "./scripts/lib/externals.ts";
 
@@ -11,6 +12,7 @@ try {
       platform: "node",
       target: "es2020",
       external: EXTERNAL,
+      define: { GLASSCOCKPIT_STATUS_SCRIPT: JSON.stringify(readFileSync("statusline/statusline-command.sh", "utf8")) },
       // Das Cockpit-Hintergrundbild steckt als Data-URL in main.js (Abend 15), der Deploy kopiert weiter nur main.js.
       loader: { ".jpg": "dataurl" },
       logLevel: "info",

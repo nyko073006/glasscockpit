@@ -169,6 +169,8 @@ describe("Launcher unter Windows: Settings-Datei und claude.cmd (Abend 41)", () 
     const genau = await l.plan(record, { ...START, prompt: "x".repeat(n) });
     expect(laenge(genau)).toBe(8191);
     expect(genau.ok).toBe(true);
+    expect(await l.plan(record, { ...START, prompt: "x".repeat(n), helpReference: "Hilfe" }))
+      .toMatchObject({ ok: true, helpOmitted: true, spawn: { args: genau.ok && genau.spawn.args } });
     fake.files.clear();
     const zuLang = await l.plan(record, { ...START, prompt: "x".repeat(n + 1) });
     expect(zuLang).toEqual({ ok: false, message: "Befehlszeile für claude.cmd zu lang (8192 von 8191 Zeichen). Startnachricht kürzen oder claude.exe installieren." });

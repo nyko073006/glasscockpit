@@ -8,7 +8,7 @@ const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 const RESEARCH_FILES = ["src/core/research.ts", "src/host/research-fs.ts", "src/host/research-fetch.ts", "src/host/research-card.ts"];
 const VERBOTEN = /child_process|\bfetch\s*\(|XMLHttpRequest|node:https?\b|Authorization|\.agentic-os|innerHTML/;
 
-describe("Research: Netz nur an zwei Stellen, ohne Token", () => {
+describe("Research: feste Netzadapter und tokenfreie Recherche", () => {
   it("das Muster trifft die verbotenen Stellen", () => {
     for (const zeile of ['import { exec } from "node:child_process";', "await fetch(url)", "new XMLHttpRequest()", 'import https from "node:https";',
       'headers: { Authorization: "x" }', "~/.agentic-os/x", "el.innerHTML = x"]) {
@@ -16,11 +16,11 @@ describe("Research: Netz nur an zwei Stellen, ohne Token", () => {
     }
     expect("await requestUrl({ url })").not.toMatch(VERBOTEN);
   });
-  it("requestUrl kommt in src/ nur in research-fetch.ts, telegram-send.ts und (Abend 26) native-download-fetch.ts vor", () => {
+  it("requestUrl kommt nur in den vier zugelassenen Host-Adaptern vor", () => {
     const hits = listFilesRecursive(join(ROOT, "src"))
       .filter((f) => /requestUrl/.test(readFileSync(f, "utf8")))
       .map(relativeToRoot);
-    expect(hits).toEqual(["src/host/native-download-fetch.ts", "src/host/research-fetch.ts", "src/host/telegram-send.ts"]);
+    expect(hits).toEqual(["src/host/fcc-api.ts", "src/host/native-download-fetch.ts", "src/host/research-fetch.ts", "src/host/telegram-send.ts"]);
   });
   it.each(RESEARCH_FILES)("%s enthält nichts Verbotenes", (p) => {
     expect(read(p)).not.toMatch(VERBOTEN);

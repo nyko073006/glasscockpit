@@ -130,7 +130,9 @@ describe("Projekt und Ziel der Übergabe", () => {
     });
     await expect(resolver.resolveTarget({ cwd: noGit, kind: "claude" }, { directory: "main" }))
       .rejects.toMatchObject({ code: "main-unavailable" });
-    await expect(resolver.resolveTarget({ cwd: nested, kind: "shell" })).rejects.toMatchObject({ code: "unsupported-program" });
+    for (const kind of ["agent", "shell", "command"] as const) {
+      await expect(resolver.resolveTarget({ cwd: nested, kind })).rejects.toMatchObject({ code: "unsupported-program" });
+    }
   });
 });
 
@@ -357,4 +359,18 @@ describe("Freigabe über Wurzelordner (Nachtrag Abend 53)", () => {
     await expect(resolver.resolveProject(single)).resolves.toMatchObject({ mainCwd: single });
     await expect(resolver.resolveProject(plain)).resolves.toMatchObject({ mainCwd: plain });
   });
+});
+
+it.each(["claude", "codex", "fcc-proxy"] as const)(
+  "behält FCC als Quelle für das Ziel %s", async targetKind => {
+    const target = await resolver.resolveTarget(
+      { cwd: nested, kind: "fcc-proxy" }, { targetKind },
+    );
+    expect(target).toMatchObject({ sourceKind: "fcc-proxy", targetKind });
+  },
+);
+
+it("bleibt bei einer FCC-Übergabe ohne Zielangabe bei FCC", async () => {
+  expect(await resolver.resolveTarget({ cwd: nested, kind: "fcc-proxy" }))
+    .toMatchObject({ sourceKind: "fcc-proxy", targetKind: "fcc-proxy" });
 });

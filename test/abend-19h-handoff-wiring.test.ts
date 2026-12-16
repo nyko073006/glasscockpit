@@ -12,7 +12,7 @@ describe("Abend 19h Verdrahtung", () => {
     const start = body.slice(0, body.indexOf("awaitRunning("));
     expect(start).toContain("this.store?.settings().handoffPrompt");
     expect(start).toContain("fillHandoffPrompt(template, { datei: h.path, auftrag: h.task })");
-    expect(start).toContain('kind: "claude", prompt }');
+    expect(start).toContain("kind: provider, prompt }");
     expect(body.slice(0, body.indexOf("\n  }\n"))).not.toContain("sendToActive");
   });
   it("Menü liest Handoffs beim Öffnen neu", () => {

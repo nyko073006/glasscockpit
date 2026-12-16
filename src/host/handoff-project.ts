@@ -8,7 +8,8 @@ import { texts } from "../core/i18n";
 import type { Texts } from "../core/texts/en";
 import type { HandoffTargetKind } from "../core/handoff-transfer";
 import { isAbsolutePath, relativeInside, type Platform } from "../core/platform-path";
-import { isClaudeLike, type SessionRecord } from "../core/session-model";
+import { providerFor } from "../core/providers";
+import type { SessionRecord } from "../core/session-model";
 
 export interface HandoffPathPolicy {
   platform: Platform;
@@ -271,8 +272,8 @@ async function hasGitMarker(cwd: string, platform: Platform): Promise<boolean> {
 }
 
 function sourceProgram(kind: SessionRecord["kind"]): HandoffTargetKind {
-  if (kind === "codex") return "codex";
-  if (isClaudeLike(kind)) return "claude";
+  const provider = providerFor(kind);
+  if (provider?.handoff) return provider.id;
   throw new HandoffProjectError("unsupported-program");
 }
 

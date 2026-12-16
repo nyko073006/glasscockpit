@@ -9,6 +9,7 @@ import { deSettings } from "./de-settings";
 
 const deCommands = {
   "program.claude": "Claude Code",
+  "program.fcc": "FCC (eingebaut)",
   "program.codex": "Codex",
   "dialog.programCwd": (name: string) => `Wo soll ${name} starten?`,
   "dialog.catalogVault": "Vault-Übergabe",
@@ -51,6 +52,8 @@ export const de: Texts = {
   ...deDialogs,
   ...deCockpit,
   ...deCards,
+  "provider.inputBlocked": "Leere die Eingabezeile oder sende den Entwurf ab.",
+  "provider.questionBlocked": "Beantworte zuerst die offene Rückfrage.",
   "dashboard.title": "Cockpit-Dashboard",
   "dashboard.pull.now": "Jetzt pullen",
   "dashboard.openSettings": "Einstellungen öffnen",

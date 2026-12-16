@@ -205,6 +205,7 @@ export const TOKENS_TODAY_FILE = "~/.claude/cockpit/tokens-today.json";
 
 // IDE-Brücke (Abend 16). Aus heißt: kein Server, kein Lockfile, keine Variablen; wirkt für neu gestartete Sitzungen.
 export const DEFAULT_IDE_BRIDGE = true;
+export const DEFAULT_FCC_IDE_BRIDGE = false;
 // Diff-Ansicht (Abend 17). An heißt: Claude wartet bei jeder Dateiänderung auf Annehmen oder Ablehnen in Obsidian. Deshalb
 // Vorgabe aus; nur mit ideBridge zusammen wirksam.
 export const DEFAULT_IDE_DIFF = false;
@@ -344,6 +345,21 @@ export const DEFAULT_LINT_COMMAND = "";
 export const THRESHOLDS_FILE = "~/.claude/cockpit/thresholds.json";
 // Ordner der Sitzungsdateien, die das Statuszeilen-Skript je Claude-Sitzung schreibt (<COCKPIT_DIR>/sessions); beide Seiten nennen denselben Pfad.
 export const SESSION_FILES_DIR = "~/.claude/cockpit/sessions";
+export const STATUSLINE_FILE = "~/.claude/statusline-command.sh";
+export const STATUSLINE_VERSION = 1;
+export const FCC_SESSION_FILES_DIR = "~/.claude/cockpit/fcc/sessions";
+export const CODEX_SESSIONS_DIR = "~/.codex/sessions";
+export const DEFAULT_PROVIDER_FOOTER = true;
+export const DEFAULT_STATUSLINE_WARNING = true;
+export const DEFAULT_BUILTIN_FCC = false;
+export const DEFAULT_FCC_PORT = 8082;
+export const DEFAULT_FCC_AUTO_SERVER = true;
+export const FCC_START_TIMEOUT_MS = 15_000;
+export const FCC_START_POLL_MS = 250;
+export const PROVIDER_POLL_MS = 3000;
+export const FCC_STATUS_TIMEOUT_MS = 2000;
+export const FCC_PROBE_TIMEOUT_MS = 30_000;
+export const CODEX_SEARCH_RETRY_MS = 15000;
 export const RADAR_MAX_ROWS = 5;
 export const RADAR_NAME_MAX = 18;
 

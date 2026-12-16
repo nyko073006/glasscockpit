@@ -1,6 +1,9 @@
+import { tmpdir } from "node:os";
+import { FCC_MARKER_KEY } from "../src/core/fcc-env";
 import { texts, type Language } from "../src/core/i18n";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Launcher } from "../src/host/launcher";
+import { SettingsFiles } from "../src/host/settings-files";
 import {
   buildArgs,
   buildEnv,
@@ -86,8 +89,49 @@ describe("buildArgs", () => {
   });
 });
 
+vi.mock("../src/host/transcript-reader", () => ({ transcriptExists: async () => false }));
+
+describe.each(["claude", "codex"] as const)("Launcher unter win32 für %s", kind => {
+  const record = { kind, id: crypto.randomUUID(), name: "Tab", cwd: tmpdir(), createdAt: "" };
+  const start = { startKind: "new", fresh: true, resumeConversations: true, fullscreen: false,
+    effort: "aus", skipPermissions: false } as const;
+
+  function launcher(env: Record<string, string>, onHelpOmitted?: () => void) {
+    const settingsFiles = new SettingsFiles(null);
+    vi.spyOn(settingsFiles, "write").mockReturnValue("C:\\test\\settings.json");
+    return new Launcher(() => {}, undefined, undefined, {
+      platform: "win32", env: () => ({ Path: "C:\\bin", ...env }), exists: () => true, settingsFiles, onHelpOmitted,
+    });
+  }
+
+  it("entfernt alle Schreibweisen des geerbten FCC-Markers", async () => {
+    const plan = await launcher({
+      [FCC_MARKER_KEY]: "fcc", Glasscockpit_Provider: "fcc", glasscockpit_provider: "fcc", GLASSCOCKPIT_PROVIDER_EXTRA: "bleibt",
+    }).plan(record, start);
+    if (!plan.ok) throw Error(plan.message);
+    expect(Object.keys(plan.spawn.env).filter(key => key.toUpperCase() === FCC_MARKER_KEY)).toEqual([]);
+    expect(plan.spawn.env.GLASSCOCKPIT_PROVIDER_EXTRA).toBe("bleibt");
+  });
+
+  it("meldet den fehlenden Hilfeverweis erst nach erfolgreichem Start genau einmal", async () => {
+    const notice = vi.fn();
+    const plan = await launcher({}, notice).plan(record, { ...start, helpReference: null });
+    if (!plan.ok) throw Error(plan.message);
+    expect(plan.helpOmitted).toBe(true);
+    expect(notice).not.toHaveBeenCalled();
+    await plan.afterSpawn?.(false);
+    expect(notice).not.toHaveBeenCalled();
+    await plan.afterSpawn?.(true);
+    expect(notice).toHaveBeenCalledOnce();
+  });
+});
+
 describe("buildEnv", () => {
   const base = { HOME: "/Users/alex", PATH: "/usr/bin", TERM: "dumb", LEER: undefined, LANG: "de_DE.UTF-8" };
+
+  it("entfernt den geerbten FCC-Marker beim regulären Start", () => {
+    expect(buildEnv({ ...base, [FCC_MARKER_KEY]: "fcc" }, ["/a"])).not.toHaveProperty(FCC_MARKER_KEY);
+  });
 
   it("übernimmt alle String-Werte aus base, undefined fällt weg", () => {
     const env = buildEnv(base, ["/a"]);
@@ -281,6 +325,18 @@ describe("Effort der nächsten Sitzung (Abend 18)", () => {
 });
 
 describe("buildArgs prompt (Abend 19h)", () => {
+  it("setzt den Hilfeverweis auch ohne Übergabekanal vor die unveränderte Startnachricht", async () => {
+    const launcher = new Launcher(() => {}, undefined, undefined, {
+      platform: "darwin", env: () => ({ SHELL: process.execPath, PATH: "/bin" }), exists: () => true,
+    });
+    const prompt = "-Übergabe\nWeiter";
+    const plan = await launcher.plan({ kind: "claude", id: crypto.randomUUID(), name: "Tab", cwd: tmpdir(), createdAt: "" },
+      { startKind: "new", fresh: true, resumeConversations: true, fullscreen: false, effort: "aus",
+        skipPermissions: false, helpReference: "Hilfe", prompt });
+    if (!plan.ok) throw Error(plan.message);
+    expect(plan.spawn.args.slice(-4)).toEqual(["--append-system-prompt", "Hilfe", "--", prompt]);
+  });
+
   it("Startnachricht ist das letzte Argument", () => {
     const a = buildArgs({ sessionId: "id-1", skipPermissions: true, prompt: "Handoff: P/a.md\nNächster Auftrag: x" });
     expect(a.at(-1)).toBe("Handoff: P/a.md\nNächster Auftrag: x");

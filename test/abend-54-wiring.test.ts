@@ -21,10 +21,11 @@ function method(source: string, signature: string): string {
 describe("Abend 54: automatische Übergabe verkabelt", () => {
   const main = read("src/main.ts");
   const view = read("src/host/terminal-view.ts");
+  const actions = read("src/host/provider-actions.ts");
 
   it("sendQuiet schreibt nur über writeSteps, ohne revealLeaf und setActiveLeaf", () => {
     const body = method(main, "private sendQuiet(");
-    expect(body).toMatch(/this\.writeSteps\(id, buildSubmit\(text\)\)/);
+    expect(body).toMatch(/this\.writeSteps\(id, buildSubmit\(text\), true\)/);
     expect(body).not.toMatch(/revealLeaf|setActiveLeaf/);
     const write = method(main, "private writeSteps(");
     expect(write).not.toMatch(/revealLeaf|setActiveLeaf/);
@@ -34,8 +35,9 @@ describe("Abend 54: automatische Übergabe verkabelt", () => {
     const body = method(main, "private deliver(");
     expect(body).toMatch(/this\.writeSteps\(id, steps\)/);
     expect(body).toMatch(/revealLeaf/);
-    expect(body).toMatch(/autoHandoff\?\.pluginSend\(id\)/);
-    expect(body).toMatch(/autoHandoff\?\.pluginInsert\(id\)/);
+    const write = method(main, "private writeSteps(");
+    expect(write).toContain("writeSessionSteps(id, handle, steps, this.autoHandoff,");
+    expect(actions).toMatch(/handle\.write\(step\.data\);\s*if \(step\.data\.endsWith\("\\r"\)\) input\.pluginSend\(id, automatic\);\s*else input\.pluginInsert\(id, automatic\);/);
   });
 
   it("Hintergrundzweig: openLeafBehind; kein revealLeaf, setActiveLeaf, newSessionTarget, recent.touch", () => {
@@ -62,8 +64,9 @@ describe("Abend 54: automatische Übergabe verkabelt", () => {
   });
 
   it("connect fokussiert nur, wenn die eigene View das aktive Leaf ist", () => {
-    expect(view).toMatch(/if \(this\.app\.workspace\.activeLeaf === this\.leaf\) pane\.focus\(\);/);
-    expect(view).not.toMatch(/\n\s*pane\.focus\(\);/);
+    const connect = method(view, "private async connect(");
+    expect(connect).toMatch(/if \(this\.app\.workspace\.activeLeaf === this\.leaf\) pane\.focus\(\);/);
+    expect(connect).not.toMatch(/\n\s*pane\.focus\(\);/);
   });
 
   it("deliveryHost.open öffnet nur vom Auto-Auslöser gestartete Übergaben im Hintergrund", () => {
@@ -106,7 +109,18 @@ describe("Abend 54: automatische Übergabe verkabelt", () => {
 
   it("pane.onInput meldet jede Eingabe an autoHandoff.userInput, der /clear-Klick an pluginInsert", () => {
     expect(view).toMatch(/pane\.onInput\(\(input\) => \{\s*handle\.write\(input\);\s*this\.deps\.autoHandoff\?\.userInput\(id, input\);\s*\}\)/);
-    expect(view).toMatch(/this\.handle\?\.write\(CLEAR_INSERT\);\s*if \(this\.sessionId !== null\) this\.deps\.autoHandoff\?\.pluginInsert\(this\.sessionId\);/);
+    const action = method(view, "async providerAction(");
+    expect(action).toMatch(/handle\.write\(text\);\s*input\.pluginInsert\(id\);/);
+    expect(action).toContain("writeSessionSteps(id, handle, buildSubmit(text), input,");
+    expect(actions).toContain("input.inputRevision(id) !== revision");
+    expect(main).toContain("this.handoffChannels.get(id)?.active(conversation.toLowerCase())");
+  });
+
+  it("prüft für alle Anbieter den Stand der eigenen Unterhaltung, auch vor Codex /new", () => {
+    const body = method(main, "private async handoffCheckFor(");
+    expect(body).toContain("providerFor(record.kind)");
+    expect(body).toContain("current: this.handoffs.current(sessionId), claudeId: conversationId(record)");
+    expect(body).not.toMatch(/isClaudeLike|claudeIdOf|handoffs\.get\(/);
   });
 
   it("main.ts reicht den Host an die View weiter", () => {

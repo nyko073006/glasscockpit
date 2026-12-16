@@ -2,6 +2,7 @@
 // Schlüssel -> exakter Wert (Textfunktionen mit "${…}" je Parameter). Jeder andere englische Wert aus der Vergleichsdatei ist ein
 // vergessener deutscher Text und lässt den Wächter rot werden; ein Eintrag, der nicht mehr zutrifft, ebenfalls.
 export const EN_NEUTRAL: Record<string, string> = {
+  "footer.clear": "Clear",
   "dialog.catalogWorktree": "Worktree: ${…}",
   "program.claude": "Claude Code",
   "program.codex": "Codex",

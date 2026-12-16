@@ -9,6 +9,7 @@ import { readFrontmatter, type YamlParse } from "../core/frontmatter";
 import { isoDay } from "../core/handoffs";
 import type { HandoffTransfer } from "../core/handoff-transfer";
 import { relativeInside } from "../core/platform-path";
+import { providerFor } from "../core/providers";
 import type { SessionRecord } from "../core/session-model";
 import { expandHome } from "../core/settings";
 import { checkHandoffPath, HandoffProjectError, HandoffProjectResolver, type HandoffPathPolicy, type HandoffPathRequest, type HandoffTargetRequest } from "./handoff-project";
@@ -212,7 +213,7 @@ export class HandoffWriter {
     const markdown = withChatUrl(draft.markdown, url ?? "unbekannt", this.host.parse);
     const rel = (path: string) => relative(root, path).split(sep).join("/");
     const wiki = (path: string) => "[[" + rel(path).replace(/\.md$/, "") + "]]";
-    const program = target.sourceKind === "claude" ? "Claude Code" : "Codex";
+    const program = providerFor(target.sourceKind)?.name ?? fail("unsupported-program");
     const original = url ? " · [Original-Chat](" + url + ")" : "";
     const dailyPath = join(layout.daily, day + ".md");
     const handoffCallout = "> [!info] Via " + program + " — " + wiki(hub.path) + original;

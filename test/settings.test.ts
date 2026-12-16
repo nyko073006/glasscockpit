@@ -7,6 +7,24 @@ import { COCKPIT_CROPS, DEFAULT_COCKPIT_CROP, DEFAULT_HIDDEN_PROJECT_DIRS, DEFAU
 const de = texts("de"), en = texts("en");
 const grund = (r: Reason | null, t = de) => r?.(t) ?? null;
 
+describe("FCC-Einstellungen", () => {
+  it("verwendet Port 8082 und startet standardmäßig automatisch", () => {
+    expect(DEFAULT_SETTINGS).toMatchObject({ fccPort: 8082, fccAutoServer: true });
+    expect(parseSettings({ fccAutoServer: false }).settings.fccAutoServer).toBe(false);
+    expect(parseSettings({ fccAutoServer: 1 }).invalid).toContain("fccAutoServer");
+  });
+  it.each([8082, 1, 65535])("akzeptiert Port %s", port => {
+    expect(validateSetting("fccPort", port)).toBeNull();
+    expect(parseSettings({ fccPort: port }).settings.fccPort).toBe(port);
+  });
+  it.each([0, 65536, 8.5, "8082"])("verwirft Port %s auch beim Laden", port => {
+    expect(grund(validateSetting("fccPort", port))).toBe("ganze Zahl von 1 bis 65535");
+    const result = parseSettings({ fccPort: port });
+    expect(result.invalid).toContain("fccPort");
+    expect(result.settings.fccPort).toBe(8082);
+  });
+});
+
 describe("parseSettings", () => {
   it("trimmt Textwerte beim Laden", () => {
     const r = parseSettings({ projectsRoot: "  ~/x  ", soundFile: " /a.aiff " });
@@ -948,4 +966,13 @@ describe("Wurzelfreigabe für Übergaben (Abend 53)", () => {
       }
     }
   });
+});
+
+it("aktiviert die Anbieter-Fußleiste standardmäßig und akzeptiert nur boolesche Werte", () => {
+  expect(DEFAULT_SETTINGS.providerFooter).toBe(true);
+  expect(DEFAULT_SETTINGS.statuslineWarning).toBe(true);
+  expect(parseSettings({ statuslineWarning: false }).settings.statuslineWarning).toBe(false);
+  expect(parseSettings({ statuslineWarning: "ja" }).invalid).toContain("statuslineWarning");
+  expect(parseSettings({ providerFooter: false }).settings.providerFooter).toBe(false);
+  expect(parseSettings({ providerFooter: "ja" }).invalid).toContain("providerFooter");
 });

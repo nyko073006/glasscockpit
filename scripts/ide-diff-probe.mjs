@@ -64,6 +64,7 @@ try {
     closeAllDiffTabs: () => { calls.push({ at: Date.now(), tool: "closeAllDiffTabs" }); return lib.closeAllResult(0); },
   };
   server = new lib.IdeServer({
+    allowClient: () => true,
     lockDir,
     workspaceFolders: () => [work],
     vaultBase: () => work,

@@ -1,5 +1,6 @@
 import { texts } from "./i18n";
 import type { Texts } from "./texts/en";
+import { FCC_MARKER_KEY } from "./fcc-env";
 import { IDE_ENV_KEYS } from "./ide-protocol";
 import { effortArgs, type EffortStep } from "./effort";
 import { type Platform, isAbsolutePath, joinPath, programCandidates, relativeInside, withPathDirs } from "./platform-path";
@@ -40,6 +41,12 @@ export function findBinary(
     }
   }
   return null;
+}
+
+/** Die einzige Auflösung der FCC-Programme (und von uv) auf macOS: nur absolute Verzeichnisse der Login-Umgebung.
+ * Launcher und Installer rufen beide diese Funktion, damit Nachweis und Start denselben Pfad meinen. */
+export function findFccProgram(name: string, dirs: readonly string[], exists: (path: string) => boolean): string | null {
+  return findBinary(name, dirs.filter(dir => isAbsolutePath("darwin", dir)), exists, "darwin", false);
 }
 
 /**
@@ -121,6 +128,12 @@ export function buildTerminalEnv(base: Record<string, string | undefined>, path:
   env.COLORTERM = "truecolor";
   if (!env.LANG) env.LANG = loginLang || "en_US.UTF-8";
   for (const key of PARENT_SESSION_VARS) delete env[key];
+  // Regulärer Claude-/Codex-Start trägt nie den FCC-Marker; nur fccProxyEnv setzt ihn nach buildEnv.
+  if (platform === "win32") {
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() === FCC_MARKER_KEY) delete env[key];
+    }
+  } else delete env[FCC_MARKER_KEY];
   return env;
 }
 

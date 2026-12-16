@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Setting, type App } from "obsidian";
 import { DEFAULT_SETTINGS, effectiveSoundFile, invalidMessage, validateSetting, type CockpitSettings } from "../src/core/settings";
 import { EFFORT_STEPS } from "../src/core/constants";
+import { fccSetupReady } from "../src/core/fcc-setup";
+import { FCC_COMMIT } from "../src/core/fcc-release";
 import { parseSearches } from "../src/core/research";
 import { resolveCredentials } from "../src/core/telegram";
 import { verifyNative } from "../src/core/native-verify";
@@ -155,6 +157,7 @@ const log = h.log;
 let current: CockpitSettings;
 const store = {
   settings: () => current,
+  fccReady: vi.fn((_commit: string, _port: number) => false),
   updateSetting: vi.fn((): { ok: true } | { ok: false; reason: Reason } => ({ ok: true })),
   updateSettings: vi.fn((_patch: Partial<CockpitSettings>): { ok: true } | { ok: false; reason: Reason } => ({ ok: true })),
 };
@@ -177,6 +180,7 @@ beforeEach(() => {
   h.tips.length = 0;
   h.divTexts.length = 0;
   h.sendTelegram.mockReset();
+  store.fccReady.mockReset();
   store.updateSettings.mockClear();
   store.updateSetting.mockClear();
   store.updateSetting.mockImplementation(() => ({ ok: true }));
@@ -640,6 +644,16 @@ describe("Einstellungsseite (Abend 34)", () => {
     expect(leaves.filter((l) => !l.name).length).toBe(1);
   });
 
+  it("FCC braucht auf dem Mac eine eigene Freigabe und die globale IDE-Brücke", () => {
+    const name = "IDE-Brücke für FCC";
+    expect(rowsOf(record(makeTab({ ideBridge: false })))[name]).toContainEqual({ disabled: true });
+    const tab = makeTab({ ideBridge: true });
+    expect(rowsOf(record(tab))[name]).toContainEqual({ value: false });
+    clickToggle(tab, name, true);
+    expect(store.updateSetting).toHaveBeenCalledWith("fccIdeBridge", true);
+    expect(rowsOf(record(makeTab({}, "win32")))[name]).toBeUndefined();
+  });
+
   it("Diffs gesperrt, wenn die IDE-Brücke aus ist", () => {
     const tab = makeTab({ ideBridge: false });
     const rows = rowsOf(record(tab));
@@ -795,7 +809,7 @@ describe("Einstellungsseite (Abend 34)", () => {
 
   it("Namen sind je Gruppe eindeutig (Obsidian bildet daraus den Schlüssel der Zeile)", () => {
     const groups = (makeTab().getSettingDefinitions() as Item[]).filter((d) => d.type === "group");
-    expect(groups.map((g) => g.heading)).toEqual(["Sitzungen", "Eigene Befehle", "Binärdateien", "Terminal", "Benachrichtigung", "Telegram", "Dashboard", "Radare", "Research"]);
+    expect(groups.map((g) => g.heading)).toEqual(["Sitzungen", "FCC-Server", "Eigene Befehle", "Binärdateien", "Terminal", "Benachrichtigung", "Telegram", "Dashboard", "Radare", "Research"]);
     for (const g of groups) {
       const names = (g.items ?? []).map((i) => i.name).filter((n): n is string => !!n);
       expect(new Set(names).size, g.heading).toBe(names.length);
@@ -1141,7 +1155,7 @@ describe("Einstellungsseite zweisprachig (Abend 46, Task 4)", () => {
     const items = defsUm.flatMap((d) => (d.type === "group" ? d.items ?? [] : [d]));
     expect(items.map((i) => i.name)).toContain(en["settings.projectsRoot.name"]);
     const headings = defsUm.filter((d) => d.type === "group").map((d) => d.heading!);
-    expect(headings.length).toBe(9);
+    expect(headings.length).toBe(10);
     for (const heading of headings) {
       expect(enWerte.has(heading), heading).toBe(true);
       expect(isGerman(heading), heading).toBe(false);
@@ -1443,6 +1457,56 @@ describe("Einstellungsseite: Aktionen, Meldungen und Radare zweisprachig (Abend 
   });
 });
 
+it.each([
+  ["de", "FCC-Port", "FCC-Server automatisch starten", "FCC ist derzeit nur unter macOS verfügbar."],
+  ["en", "FCC port", "Start the FCC server automatically", "FCC is currently available on macOS only."],
+] as const)("speichert die FCC-Einstellungen auf dem Mac und zeigt unter Windows nur einen Hinweis (%s)", (language, port, auto, hint) => {
+  h.uiLanguage = language;
+  const tab = makeTab({}, "darwin");
+  const field = openRow(tab, port).comps.find(c => c.kind === "text")!;
+  expect(String(field.getValue())).toBe("8082");
+  field.setValue("8083");
+  field.inputEl.listeners.change!();
+  expect(store.updateSetting).toHaveBeenCalledWith("fccPort", 8083);
+  expect(tab.update).toHaveBeenCalledOnce();
+  clickToggle(tab, auto, false);
+  expect(store.updateSetting).toHaveBeenCalledWith("fccAutoServer", false);
+  const win = record(makeTab({}, "win32"));
+  expect(win).toContainEqual({ desc: hint });
+  expect(win).not.toContainEqual({ name: port });
+  expect(win).not.toContainEqual({ name: auto });
+});
+
+it.each([["de", "FCC einrichten"], ["en", "Set up FCC"]] as const)("öffnet die FCC-Einrichtung erst auf Klick und nur am Mac (%s)", (language, label) => {
+  h.uiLanguage = language;
+  const tab = makeTab({}, "darwin");
+  const openFccSetup = vi.fn();
+  Object.assign((tab as unknown as { plugin: object }).plugin, { openFccSetup });
+  expect(record(tab)).toContainEqual({ button: label });
+  expect(openFccSetup).not.toHaveBeenCalled();
+  clickButton(tab, label, label);
+  expect(openFccSetup).toHaveBeenCalledOnce();
+  expect(record(makeTab({}, "win32"))).not.toContainEqual({ button: label });
+});
+
+it("bietet FCC im Dropdown selbst bei vorhandenem Programm nur mit erfolgreicher Probe für Commit und Port an", async () => {
+  const tab = makeTab({ defaultBuiltinFcc: true }, "darwin");
+  Object.assign((tab as unknown as { plugin: object }).plugin, { fccAvailable: async () => fccSetupReady(store) });
+  const choice = { option: ["builtin:fcc-proxy", "FCC (eingebaut)"] };
+  const render = async () => {
+    log.length = 0;
+    openRow(tab, "Standardprogramm");
+    await Promise.resolve();
+    return [...log];
+  };
+  expect(await render()).not.toContainEqual(choice);
+  store.fccReady.mockImplementation((commit, port) => commit === FCC_COMMIT && port === 8082);
+  expect(await render()).toContainEqual(choice);
+  expect(fccSetupReady(store, 8083)).toBe(false);
+  current = { ...current, fccPort: 8083 };
+  expect(await render()).not.toContainEqual(choice);
+});
+
 describe("Eigene Befehle in den Einstellungen", () => {
   it("speichert Namen und Befehlszeile aus derselben Zeile", () => {
     const tab = makeTab();
@@ -1455,6 +1519,22 @@ describe("Eigene Befehle in den Einstellungen", () => {
     expect(tab.update).toHaveBeenCalledOnce();
   });
 
+  it("trennt den eingebauten Standard von einem gleichnamigen Befehl", async () => {
+    store.fccReady.mockReturnValue(true);
+    const tab = makeTab({ customCommands: [{ name: "fcc", commandLine: "demo" }], defaultProgram: "fcc", defaultBuiltinFcc: true }, "darwin");
+    Object.assign((tab as unknown as { plugin: object }).plugin, { fccAvailable: async () => true });
+    const field = openRow(tab, "Standardprogramm").comps.find(c => c.kind === "dropdown")!;
+    await Promise.resolve();
+    expect(field.getValue()).toBe("builtin:fcc-proxy");
+    const row = openRow(tab, "Befehl „fcc“");
+    row.comps.find(c => c.text === "Entfernen")!.clickCb!();
+    expect(store.updateSettings).toHaveBeenCalledWith({ customCommands: [] });
+    field.changeCb!("command:fcc");
+    expect(store.updateSettings).toHaveBeenCalledWith({ defaultProgram: "fcc", defaultBuiltinFcc: false });
+    field.changeCb!("builtin:fcc-proxy");
+    expect(store.updateSettings).toHaveBeenCalledWith({ defaultProgram: "fcc", defaultBuiltinFcc: true });
+  });
+
   it("benennt das Standardprogramm in derselben Änderung um", () => {
     const tab = makeTab({ customCommands: [{ name: "Alt", commandLine: "demo" }], defaultProgram: "Alt" });
     const row = openRow(tab, "Befehl „Alt“");
@@ -1465,3 +1545,17 @@ describe("Eigene Befehle in den Einstellungen", () => {
     });
   });
 });
+
+it.each([["de", "Fußleiste im Terminal"], ["en", "Terminal footer"]] as const)(
+  "schaltet die Fußleiste über den Store um (%s)", (language, name) => {
+    h.uiLanguage = language;
+    const tab = makeTab();
+    expect(valueOf(tab.getSettingDefinitions() as Item[], name, "toggle")).toBe(true);
+    clickToggle(tab, name, false);
+    expect(store.updateSetting).toHaveBeenCalledWith("providerFooter", false);
+    const warning = language === "de" ? "Bei veraltetem Statusskript warnen" : "Warn about outdated status scripts";
+    expect(valueOf(tab.getSettingDefinitions() as Item[], warning, "toggle")).toBe(true);
+    clickToggle(tab, warning, false);
+    expect(store.updateSetting).toHaveBeenCalledWith("statuslineWarning", false);
+  },
+);

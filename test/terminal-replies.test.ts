@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ROOT } from "./helpers/files";
 import { InputState, stripTerminalReplies } from "../src/core/terminal-replies";
 
 describe("stripTerminalReplies", () => {
@@ -63,6 +66,73 @@ describe("InputState", () => {
     expect(new InputState().clean()).toBe(true);
   });
 
+  it("gibt Fokustest erst nach dem neunten Backspace frei", () => {
+    const s = new InputState();
+    for (const zeichen of "Fokustest") s.userInput(zeichen);
+    for (let i = 0; i < 8; i++) s.userInput("\x7f");
+    expect(s.clean()).toBe(false);
+    expect(s.userInput("\x7f")).toBe(true);
+    expect(s.clean()).toBe(true);
+  });
+
+  it("bleibt nach Pfeil links trotz passender Zahl von Backspaces gesperrt", () => {
+    const s = new InputState();
+    s.userInput("ab");
+    s.userInput("\x1b[D");
+    s.userInput("\x7f\x7f");
+    expect(s.clean()).toBe(false);
+  });
+
+  it("bleibt nach pluginInsert trotz Backspaces gesperrt", () => {
+    const s = new InputState();
+    s.pluginInsert();
+    s.userInput("\x7f\x7f");
+    expect(s.clean()).toBe(false);
+  });
+
+  it("verrechnet Text und Backspaces aus zwei Blöcken", () => {
+    const s = new InputState();
+    s.userInput("ab");
+    s.userInput("\x7f\x7f");
+    expect(s.clean()).toBe(true);
+  });
+
+  it("verarbeitet Text und Backspaces im selben Block der Reihe nach", () => {
+    const s = new InputState();
+    s.userInput("ab\x7f\x7f");
+    expect(s.clean()).toBe(true);
+    s.userInput("\ba");
+    expect(s.clean()).toBe(false);
+    s.userInput("\b");
+    expect(s.clean()).toBe(true);
+  });
+
+  it("zählt bei 👍🏽 beide Unicode-Codepoints", () => {
+    const s = new InputState();
+    s.userInput("👍🏽");
+    s.userInput("\x7f");
+    expect(s.clean()).toBe(false);
+    s.userInput("\x7f");
+    expect(s.clean()).toBe(true);
+  });
+
+  it("bleibt bei Backspace auf leerer Zeile sauber", () => {
+    const s = new InputState();
+    s.userInput("\x7f");
+    expect(s.clean()).toBe(true);
+  });
+
+  it.each(["\t", "\x17", "\n", "\x1b\r", "\x1b[3~", "\x1b[200~a\x1b[201~", "\u009b"])(
+    "sperrt nach %j im Mischblock auch bei weiteren Eingaben bis Enter", taste => {
+      const s = new InputState();
+      s.userInput("a" + taste + "\x7f".repeat(20));
+      s.userInput("b\b");
+      expect(s.clean()).toBe(false);
+      s.userInput("a\t\r");
+      expect(s.clean()).toBe(true);
+    },
+  );
+
   it("wird durch Tippen schmutzig und durch Enter wieder sauber", () => {
     const s = new InputState();
     expect(s.userInput("a")).toBe(true);
@@ -70,6 +140,60 @@ describe("InputState", () => {
     expect(s.userInput("\r")).toBe(true);
     expect(s.clean()).toBe(true);
   });
+
+  it.each([["Esc", "\x1b"], ["Shift+Tab", "\x1b[Z"]])(
+    "%s zählt als Eingabe und lässt sowohl eine leere Zeile als auch einen Entwurf stehen", (_, taste) => {
+      const s = new InputState();
+      expect(s.userInput(taste)).toBe(true);
+      expect(s.clean()).toBe(true);
+      s.userInput("Entwurf");
+      expect(s.userInput(taste)).toBe(true);
+      expect(s.clean()).toBe(false);
+    },
+  );
+
+  it("gibt den Entwurf nach Esc, 0, i und fünf Backspaces im Vim-Modus nicht frei", () => {
+    const s = new InputState();
+    for (const z of "abc") s.userInput(z);
+    s.userInput("\x1b");
+    s.userInput("0");
+    s.userInput("i");
+    for (let i = 0; i < 5; i++) s.userInput("\x7f");
+    expect(s.clean()).toBe(false);
+  });
+
+  it("bleibt bei Esc auf leerer Zeile sauber", () => {
+    const s = new InputState();
+    s.userInput("a");
+    s.userInput("\x7f");
+    expect(s.clean()).toBe(true);
+    expect(s.userInput("\x1b")).toBe(true);
+    expect(s.clean()).toBe(true);
+  });
+
+  it("beschreibt einzelnes Strg+C auch bei der automatischen Übergabe als saubere Eingabe", () => {
+    const doc = readFileSync(join(ROOT, "docs/module.md"), "utf8");
+    const section = doc.split("## Automatische Übergabe")[1]?.split("\n## ")[0];
+    expect(section).toContain("Ein einzelnes Strg+C leert die Eingabe und markiert sie als sauber.");
+  });
+
+  it("wertet einzelnes Strg+C nach dem Filtern der Terminalantworten als Leeren", () => {
+    const s = new InputState();
+    s.userInput("Entwurf");
+    expect(s.userInput("\x03")).toBe(true);
+    expect(s.clean()).toBe(true);
+    s.pluginInsert();
+    s.userInput("\x1b[I\x03\x1b[O");
+    expect(s.clean()).toBe(true);
+  });
+
+  it.each(["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "a\x1b", "a\x1b[Z", "a\x03"])(
+    "behandelt Pfeile und gemischte Eingaben weiterhin als Entwurf (%j)", data => {
+      const s = new InputState();
+      expect(s.userInput(data)).toBe(true);
+      expect(s.clean()).toBe(false);
+    },
+  );
 
   it("ignoriert reine Terminal-Antworten in beiden Zuständen", () => {
     const s = new InputState();

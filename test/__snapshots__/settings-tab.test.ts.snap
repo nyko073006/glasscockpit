@@ -49,18 +49,18 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
   },
   {
     "option": [
-      "claude",
+      "builtin:claude",
       "Claude Code",
     ],
   },
   {
     "option": [
-      "codex",
+      "builtin:codex",
       "Codex",
     ],
   },
   {
-    "value": "claude",
+    "value": "builtin:claude",
   },
   {
     "control": "extra",
@@ -171,6 +171,54 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
     "control": "extra",
   },
   {
+    "heading": "FCC-Server",
+  },
+  {
+    "name": "FCC-Port",
+  },
+  {
+    "desc": "Lokaler Port für neue FCC-Sitzungen. Laufende Sitzungen behalten ihren Port.",
+  },
+  {
+    "control": "text",
+  },
+  {
+    "inputType": "number",
+  },
+  {
+    "value": "8082",
+  },
+  {
+    "control": "extra",
+  },
+  {
+    "name": "FCC-Server automatisch starten",
+  },
+  {
+    "desc": "Startet FCC bei Bedarf und beendet den eigenen Server nach der letzten Nutzung. Ausgeschaltet verwendet Glasscockpit nur einen bereits laufenden Server.",
+  },
+  {
+    "control": "toggle",
+  },
+  {
+    "value": true,
+  },
+  {
+    "control": "extra",
+  },
+  {
+    "name": "FCC einrichten",
+  },
+  {
+    "desc": "Installation prüfen, FCC konfigurieren und die Verbindung mit einer Modellanfrage testen.",
+  },
+  {
+    "control": "button",
+  },
+  {
+    "button": "FCC einrichten",
+  },
+  {
     "heading": "Eigene Befehle",
   },
   {
@@ -229,6 +277,36 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
   },
   {
     "desc": "An: Nach dem Neuladen und bei „Neu starten“ setzen Claude und Codex die Unterhaltung fort. Aus: Es beginnt eine neue Unterhaltung, die alte bleibt auf der Platte erhalten.",
+  },
+  {
+    "control": "toggle",
+  },
+  {
+    "value": true,
+  },
+  {
+    "control": "extra",
+  },
+  {
+    "name": "Fußleiste im Terminal",
+  },
+  {
+    "desc": "Zeigt Kontext, Limits und Aktionen unter dem Terminal an.",
+  },
+  {
+    "control": "toggle",
+  },
+  {
+    "value": true,
+  },
+  {
+    "control": "extra",
+  },
+  {
+    "name": "Bei veraltetem Statusskript warnen",
+  },
+  {
+    "desc": "Bietet in der Fußleiste ein Update für das Glasscockpit-Statusskript an und warnt beim FCC-Start vor verfälschten Claude-Limits.",
   },
   {
     "control": "toggle",
@@ -379,6 +457,21 @@ exports[`Einstellungsseite (Abend 34) > Zeilen, Reihenfolge und Steuerelemente b
   },
   {
     "value": true,
+  },
+  {
+    "control": "extra",
+  },
+  {
+    "name": "IDE-Brücke für FCC",
+  },
+  {
+    "desc": "Erlaubt FCC bei aktiver IDE-Brücke den Zugriff auf Auswahlen und offene Notizen. Inhalte können an die Modellanbieter gelangen. Ausschalten sperrt den Zugriff sofort und schließt offene FCC-Diffs.",
+  },
+  {
+    "control": "toggle",
+  },
+  {
+    "value": false,
   },
   {
     "control": "extra",

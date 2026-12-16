@@ -47,6 +47,7 @@ let output = "";
 
 try {
   server = new lib.IdeServer({
+    allowClient: () => true,
     lockDir,
     workspaceFolders: () => [work],
     vaultBase: () => work,

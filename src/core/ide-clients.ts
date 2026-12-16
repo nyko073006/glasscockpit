@@ -40,6 +40,29 @@ export function clientForSession(
   return below.length > 0 ? below[below.length - 1] : null;
 }
 
+/** Auch eine erfolglose Prozesssuche gilt bis zur nächsten Sitzungsänderung. */
+export class IdeSessionCache {
+  private readonly ids = new Map<number, string | null>();
+
+  lookup(client: IdeClientInfo, resolve: () => string | null): string | null {
+    // Vor ide_connected fehlt die PID noch. Danach ist sie für diese Verbindung fest.
+    if (client.pid === null) return null;
+    const cached = this.ids.get(client.id);
+    if (cached !== undefined) return cached;
+    const id = resolve();
+    this.ids.set(client.id, id);
+    return id;
+  }
+
+  forget(clientId: number): void {
+    this.ids.delete(clientId);
+  }
+
+  clear(): void {
+    this.ids.clear();
+  }
+}
+
 /** Umgekehrt (Diff-Ansicht, Abend 17): zu welcher Sitzung gehört die Verbindung? Gleiche pid zuerst, sonst die Sitzung, deren PTY-pid ein Vorfahre ist. */
 export function sessionForClient(
   client: IdeClientInfo,

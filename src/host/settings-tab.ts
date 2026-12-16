@@ -18,7 +18,12 @@ import { pluginDirOf, realDownloadDeps } from "./native-download-fetch";
 import type { NativeLoader } from "./native-loader";
 
 /** Das Plugin, wie die Seite es braucht (Abend 40): dazu der Lader von node-pty, denn die Meldung nach dem Download hängt davon ab, ob er schon geladen ist. */
-type SettingsPlugin = Plugin & { uiLanguage(): "de" | "en"; nativeLoader: Pick<NativeLoader, "isLoaded"> };
+type SettingsPlugin = Plugin & {
+  fccAvailable?(): Promise<boolean>;
+  openFccSetup(): void;
+  uiLanguage(): "de" | "en";
+  nativeLoader: Pick<NativeLoader, "isLoaded">;
+};
 
 type BoolKey = { [K in keyof CockpitSettings]: CockpitSettings[K] extends boolean ? K : never }[keyof CockpitSettings];
 type TextKey = { [K in keyof CockpitSettings]: CockpitSettings[K] extends string ? K : never }[keyof CockpitSettings];
@@ -80,8 +85,8 @@ export class CockpitSettingTab extends PluginSettingTab {
       ),
       this.group(t["settings.group.sessions"], [
         this.choiceField("defaultProgram", t["settings.program.name"], t["settings.program.desc"], Object.fromEntries<string>([
-          [DEFAULT_SETTINGS.defaultProgram, t["program.claude"]], ["codex", t["program.codex"]],
-          ...this.store.settings().customCommands.map(({ name }) => [name, name] as const),
+          ["builtin:claude", t["program.claude"]], ["builtin:codex", t["program.codex"]],
+          ...this.store.settings().customCommands.map(({ name }) => ["command:" + name, t["settings.program.entry"](name)] as const),
         ])),
         this.textField("projectsRoot", t["settings.projectsRoot.name"], t["settings.projectsRoot.desc"]),
         this.choiceField(
@@ -101,6 +106,21 @@ export class CockpitSettingTab extends PluginSettingTab {
         ),
       ]),
 
+      this.group(t["settings.group.fcc"], win ? [
+        { name: "", render: setting => { setting.setDesc(this.texts()["settings.fcc.windows"]); } },
+      ] : [
+        this.numberField("fccPort", t["settings.fccPort.name"], t["settings.fccPort.desc"]),
+        this.toggleField("fccAutoServer", t["settings.fccAutoServer.name"], t["settings.fccAutoServer.desc"]),
+        {
+          name: t["settings.fcc.setup"],
+          desc: t["settings.fcc.setupDesc"],
+          render: setting => {
+            const current = this.texts();
+            setting.setName(current["settings.fcc.setup"]).setDesc(current["settings.fcc.setupDesc"]);
+            setting.addButton(b => b.setButtonText(current["settings.fcc.setup"]).onClick(() => this.plugin.openFccSetup()));
+          },
+        },
+      ]),
       this.customCommandsGroup(),
       this.nativeGroup(),
 
@@ -108,6 +128,12 @@ export class CockpitSettingTab extends PluginSettingTab {
         this.toggleField(
           "resumeConversations", t["settings.resumeConversations.name"],
           t["settings.resumeConversations.desc"],
+        ),
+        this.toggleField(
+          "providerFooter", t["settings.providerFooter.name"], t["settings.providerFooter.desc"],
+        ),
+        this.toggleField(
+          "statuslineWarning", t["settings.statuslineWarning.name"], t["settings.statuslineWarning.desc"],
         ),
         this.toggleField(
           "fixedPrompt", t["settings.fixedPrompt.name"], t["settings.fixedPrompt.desc"](mod),
@@ -150,9 +176,13 @@ export class CockpitSettingTab extends PluginSettingTab {
         this.toggleField(
           "ideBridge", t["settings.ideBridge.name"],
           t["settings.ideBridge.desc"],
-          // Neu zeichnen: Der Schalter „Diffs in Obsidian zeigen“ hängt an diesem.
+          // Neu zeichnen: FCC und Diffs hängen an diesem Schalter.
           () => { this.update(); },
         ),
+        ...(win ? [] : [this.toggleField(
+          "fccIdeBridge", t["settings.fccIdeBridge.name"], t["settings.fccIdeBridge.desc"],
+          undefined, () => !this.store.settings().ideBridge,
+        )]),
         this.toggleField(
           "ideDiff", t["settings.ideDiff.name"],
           t["settings.ideDiff.desc"],
@@ -490,13 +520,13 @@ export class CockpitSettingTab extends PluginSettingTab {
   }
 
   private saveCustomCommand(row: Setting, index: number, entry?: CustomCommand): void {
-    const { customCommands, defaultProgram } = this.store.settings();
+    const { customCommands, defaultProgram, defaultBuiltinFcc } = this.store.settings();
     const previous = customCommands[index];
     const next = [...customCommands];
     next.splice(index, 1, ...(entry ? [entry] : []));
     const result = this.store.updateSettings({
       customCommands: next,
-      ...(previous?.name === defaultProgram ? { defaultProgram: entry?.name ?? DEFAULT_SETTINGS.defaultProgram } : {}),
+      ...(!defaultBuiltinFcc && previous?.name === defaultProgram ? { defaultProgram: entry?.name ?? DEFAULT_SETTINGS.defaultProgram } : {}),
     });
     if (result.ok) this.update();
     else {
@@ -615,7 +645,9 @@ export class CockpitSettingTab extends PluginSettingTab {
     setting.addExtraButton((b) =>
       b.setIcon("rotate-ccw").setTooltip(this.texts()["settings.reset.tooltip"]).onClick(() => {
         // Ein Paar (Warn/Handoff, Median/p90) kann die Vorgabe ablehnen: Grund nennen statt still nichts zu tun.
-        const result = this.store.updateSetting(key, DEFAULT_SETTINGS[key]);
+        const result = key === "defaultProgram"
+          ? this.store.updateSettings({ defaultProgram: DEFAULT_SETTINGS.defaultProgram, defaultBuiltinFcc: false })
+          : this.store.updateSetting(key, DEFAULT_SETTINGS[key]);
         if (!result.ok) { const t = this.texts(); const reason = result.reason(t); new Notice(t["settings.reset.failed"](reason)); }
         this.update();
       }),
@@ -675,8 +707,23 @@ export class CockpitSettingTab extends PluginSettingTab {
         setting.setName(name).setDesc(desc);
         setting.addDropdown((d) => {
           for (const [v, label] of Object.entries(options)) d.addOption(v, label as string);
-          const saved = this.store.settings()[key];
-          d.setValue(key === "defaultProgram" && !Object.prototype.hasOwnProperty.call(options, saved) ? DEFAULT_SETTINGS.defaultProgram : saved);
+          if (key === "defaultProgram") {
+            const { defaultProgram, defaultBuiltinFcc } = this.store.settings();
+            const custom = "command:" + defaultProgram;
+            const saved = Object.prototype.hasOwnProperty.call(options, custom) ? custom : "builtin:" + defaultProgram;
+            d.setValue(!defaultBuiltinFcc && Object.prototype.hasOwnProperty.call(options, saved) ? saved : "builtin:claude");
+            if (this.platform === "darwin") void this.plugin.fccAvailable?.().then(available => {
+              if (!available) return;
+              d.addOption("builtin:fcc-proxy", this.texts()["program.fcc"]);
+              if (this.store.settings().defaultBuiltinFcc) d.setValue("builtin:fcc-proxy");
+            });
+            d.onChange(value => {
+              const builtin = value === "builtin:fcc-proxy";
+              this.store.updateSettings({ defaultProgram: builtin ? "fcc" : value.slice(value.indexOf(":") + 1), defaultBuiltinFcc: builtin });
+            });
+            return;
+          }
+          d.setValue(this.store.settings()[key]);
           d.onChange((v) => { this.store.updateSetting(key, v as CockpitSettings[K]); if (key === "language") this.update(); });
         });
         this.addReset(setting, key);
@@ -699,6 +746,7 @@ export class CockpitSettingTab extends PluginSettingTab {
           t.inputEl.addEventListener("change", () => {
             // Leer und Text ergeben NaN (nicht 0) und gehen an die Prüfung, die den Grund nennt.
             const result = this.store.updateSetting(key, parseNumberInput(t.getValue()));
+            if (result.ok && key === "fccPort") this.update();
             invalid = !result.ok;
             this.show(setting, desc, result, this.store.settings()[key]);
           });

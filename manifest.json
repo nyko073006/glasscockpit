@@ -1,7 +1,7 @@
 {
   "id": "glasscockpit",
   "name": "Glasscockpit",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "minAppVersion": "1.13.0",
   "description": "Run Claude Code, Codex, and custom commands in terminal tabs with a cockpit dashboard.",
   "author": "nyko073006",

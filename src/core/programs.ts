@@ -1,11 +1,12 @@
+import { PROVIDER_IDS, type ProviderId } from "./providers";
+
 export interface CustomCommand {
   name: string;
   commandLine: string;
 }
 
 export type SessionProgram =
-  | { kind: "claude"; name: string }
-  | { kind: "codex"; name: string }
+  | { kind: ProviderId; name: string }
   | ({ kind: "command" } & CustomCommand);
 
 /** Einfache und doppelte Anführungszeichen gruppieren Wörter. Backslashes bleiben Pfadzeichen. */
@@ -43,11 +44,13 @@ export function validCustomCommand(value: unknown): value is CustomCommand {
     && typeof commandLine === "string" && splitCommandLine(commandLine) !== null;
 }
 
-export function programChoices(commands: readonly CustomCommand[], codexAvailable: boolean, preferred: string, onlyCustom = false): SessionProgram[] {
-  const programs: SessionProgram[] = onlyCustom ? [] : [{ kind: "claude", name: "claude" }];
-  if (!onlyCustom && codexAvailable) programs.push({ kind: "codex", name: "codex" });
+export function programChoices(commands: readonly CustomCommand[], codexAvailable: boolean, preferred: string, onlyCustom = false, fcc?: { available: boolean; preferred: boolean }): SessionProgram[] {
+  const programs: SessionProgram[] = onlyCustom ? [] : PROVIDER_IDS
+    .filter(kind => (kind !== "codex" || codexAvailable) && (kind !== "fcc-proxy" || fcc?.available))
+    .map(kind => ({ kind, name: kind }));
   programs.push(...commands.map((command) => ({ ...command, kind: "command" as const })));
-  const index = programs.findIndex(({ name }) => name === preferred);
+  const index = programs.findIndex(({ name, kind }) => fcc?.preferred && !onlyCustom
+    ? kind === "fcc-proxy" : kind !== "fcc-proxy" && name === preferred);
   if (index > 0) programs.unshift(...programs.splice(index, 1));
   return programs;
 }

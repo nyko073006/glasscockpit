@@ -100,6 +100,21 @@ describe("Wurzelfreigabe im Writer (Abend 53)", () => {
   });
 });
 
+it("bindet die Übergabe an FCC und prüft die tatsächliche Quelle im Frontmatter", async () => {
+  const f = await fixture(false);
+  try {
+    const writer = new HandoffWriter(f.host, { ...f.source, kind: "fcc-proxy" });
+    const { requestId } = await writer.begin();
+    await expect(writer.complete(requestId, {}, f.draft)).rejects.toThrow("handoff-invalid-frontmatter");
+    const result = await writer.complete(requestId, {}, {
+      ...f.draft, markdown: f.draft.markdown.replace("source: codex", "source: fcc-proxy"),
+    });
+    expect(f.transfers.get(requestId)).toMatchObject({ targetKind: "fcc-proxy", status: "ready" });
+    expect(await readFile(result.projectPath, "utf8")).toContain("source: fcc-proxy");
+    expect(await readFile(result.vaultPath, "utf8")).toContain("> [!info] Via FCC —");
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
 describe("Wiederaufnahme der drei Schreibschritte", () => {
   it.each([1, 2, 3])("setzt nach bestätigtem Schritt %i ohne doppelte Dateien fort", async step => {
     const f = await fixture(false, step);

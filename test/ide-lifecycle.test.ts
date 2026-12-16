@@ -24,6 +24,7 @@ function make(): IdeLifecycle {
     enabled: () => enabled,
     create: () => {
       const server = new IdeServer({
+        allowClient: () => true,
         platform: "darwin", lockDir: dir, workspaceFolders: () => ["/v"], vaultBase: () => "/v",
         handlers: {} as never, pid: process.pid, isPidAlive: pidAlive, newToken: () => "ab".repeat(16), warn: () => undefined,
       });

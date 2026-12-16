@@ -3,6 +3,8 @@ import { evaluateHandoffCheck } from "../src/core/handoff-check";
 import { describe, expect, it, vi } from "vitest";
 import type { GitClean } from "../src/core/handoff-check";
 import { gitClean, readHandoffCheck, type HandoffCheckDeps } from "../src/host/handoff-check";
+import { conversationId, type SessionRecord } from "../src/core/session-model";
+import { HandoffKeeper } from "../src/core/transcript-poll";
 
 const basis = (over: Partial<HandoffCheckDeps> = {}): HandoffCheckDeps => ({
   current: { claudeId: "neu", block: "Handoff: /h/a.md", startedAtMs: 1000 },
@@ -14,6 +16,25 @@ const basis = (over: Partial<HandoffCheckDeps> = {}): HandoffCheckDeps => ({
 });
 
 describe("readHandoffCheck", () => {
+  it("Codex ohne UUID und nach /new bleibt grau, bis ein eigener Block belegt ist", async () => {
+    const keeper = new HandoffKeeper();
+    const record: SessionRecord = { id: "tab", kind: "codex", name: "Test", cwd: "/p", createdAt: "" };
+    const first = "11111111-2222-4333-8444-555555555555";
+    const next = "22222222-2222-4333-8444-555555555555";
+    const mtime = vi.fn(async () => 2000);
+    const check = () => readHandoffCheck(basis({ current: keeper.current(record.id), claudeId: conversationId(record), mtime }));
+    keeper.keepCurrent(record.id, record.id, "Handoff: /h/fremd.md", 1000);
+    expect((await check()).tone).toBe("gray");
+    record.codexSessionId = first;
+    expect((await check()).tone).toBe("gray");
+    keeper.keepCurrent(record.id, first, "Handoff: /h/alt.md", 1000);
+    record.codexSessionId = next;
+    expect((await check()).tone).toBe("gray");
+    expect(mtime).not.toHaveBeenCalled();
+    keeper.keepCurrent(record.id, next, "Handoff: /h/neu.md", 1000);
+    expect((await check()).tone).toBe("green");
+    expect(mtime).toHaveBeenCalledWith("/h/neu.md");
+  });
   it("liefert die Messwerte für einen Sprachwechsel ohne erneute Git- oder Dateiabfrage", async () => {
     const check = await readHandoffCheck(basis({ git: async () => "dirty" }));
     expect(check.input).toBeDefined();

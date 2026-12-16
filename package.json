@@ -1,6 +1,6 @@
 {
   "name": "glasscockpit",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "Run Claude Code, Codex, and custom commands in terminal tabs with a cockpit dashboard.",

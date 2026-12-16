@@ -10,6 +10,23 @@ function setup() {
 }
 
 describe("SessionManager.spawn", () => {
+  it("der Griff gilt nur bis zum Ende oder Entfernen seiner PTY, auch bei sofortigem Ersatz", () => {
+    const { manager, created } = setup();
+    manager.spawn(spec("a"));
+    const first = manager.handle("a")!;
+    expect(first.isCurrent()).toBe(true);
+    created[0].exit(0);
+    expect(first.isCurrent()).toBe(false);
+    manager.spawn(spec("a"));
+    const second = manager.handle("a")!;
+    void manager.kill("a");
+    manager.spawn(spec("a"));
+    expect(first.isCurrent()).toBe(false);
+    expect(second.isCurrent()).toBe(false);
+    expect(manager.handle("a")!.isCurrent()).toBe(true);
+    created[1].exit(0);
+  });
+
   it("erzeugt eine PTY mit den Werten aus der Spec", () => {
     const { manager, created } = setup();
     const s = spec("a", { cols: 100, rows: 40 });

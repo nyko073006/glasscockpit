@@ -4,22 +4,23 @@ import { type Reason, texts } from "./i18n";
 import type { Texts } from "./texts/en";
 import { RECENT_SKILLS_MAX, SESSION_NAME_MAX, TODAY_DONE_MAX } from "./constants";
 import { DEFAULT_SETTINGS, parseSettings, type CockpitSettings } from "./settings";
-
+import { validFccPort } from "./fcc-status";
 import { validCustomCommand } from "./programs";
+import { PROVIDER_IDS, providerFor } from "./providers";
 
-const KINDS = ["claude", "agent", "shell", "codex", "command"] as const;
+const KINDS = [...PROVIDER_IDS, "agent", "shell", "command"] as const;
 export type SessionKind = (typeof KINDS)[number];
 
 export function isClaudeLike(kind: SessionKind | null | undefined): boolean {
-  return kind === "claude" || kind === "agent";
+  return providerFor(kind)?.launch === "claude-cli";
 }
 
 export function hasSignals(kind: SessionKind | null | undefined): boolean {
-  return isClaudeLike(kind) || kind === "codex";
+  return providerFor(kind)?.signals !== undefined;
 }
 
 export function canResume(kind: SessionKind): boolean {
-  return isClaudeLike(kind) || kind === "codex";
+  return providerFor(kind)?.resume ?? false;
 }
 
 export function appearsInRadar(kind: SessionKind): boolean {
@@ -46,12 +47,21 @@ export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID
 export function claudeIdOf(record: SessionRecord): string {
   return isUuid(record.claudeSessionId) ? record.claudeSessionId : record.id;
 }
-export function sessionTabTitle(record: SessionRecord): string {
-  switch (record.kind) {
-    case "codex": return `codex · ${record.name}`;
-    case "command": return `${record.commandName} · ${record.name}`;
-    default: return tabTitle(record.name, isClaudeLike(record.kind) ? claudeIdOf(record) : record.id);
+
+export function conversationId(record: SessionRecord): string | null {
+  switch (providerFor(record.kind)?.status) {
+    case "fcc-files":
+    case "claude-files": return claudeIdOf(record);
+    case "codex-rollout": return isUuid(record.codexSessionId) ? record.codexSessionId : null;
+    default: return null;
   }
+}
+
+export function sessionTabTitle(record: SessionRecord): string {
+  if (record.kind === "command") return `${record.commandName} · ${record.name}`;
+  const prefix = providerFor(record.kind)?.titlePrefix;
+  if (prefix) return `${prefix} · ${record.name}`;
+  return tabTitle(record.name, conversationId(record) ?? record.id);
 }
 
 /** Bereich der Cockpit-Ansicht (Abend 19e): Hauptbereich (auch ein ausgelöstes Fenster), linke oder rechte Seitenleiste. */
@@ -75,6 +85,8 @@ export interface CockpitData {
   /** Erledigt-Stand der Karte „Heute“ (Abend 44); null = nichts gespeichert. */
   briefingDone: BriefingDone | null; remindersDone: RemindersDone | null; tasksDone: TasksDone | null;
   handoffTransfers?: HandoffRecord[];
+  fccSetup?: { commit: string; port: number };
+  fccConfirmedFolders?: string[];
   /** Abend 54: je Cockpit-Sitzung die Claude-ID, für die die automatische Übergabe schon ausgelöst wurde. */
   autoHandoffs?: Record<string, AutoHandoffFired>;
 }
@@ -105,8 +117,8 @@ function parseRecents(v: unknown): string[] {
   return out.slice(0, RECENT_SKILLS_MAX);
 }
 
-/** Merkzettel offener Tabs: kein Array ergibt [], Nicht-Strings, Leeres und Dopplungen fallen raus. Nie ein Grund für die Kaputt-Notice. */
-function parseIdList(v: unknown): string[] {
+/** Merkzettel und Ordnerfreigaben: Nicht-Strings, Leeres und Dopplungen fallen raus. */
+function parseStringList(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   const out: string[] = [];
   for (const id of v) if (isText(id) && !out.includes(id)) out.push(id);
@@ -190,12 +202,13 @@ export function parseData(raw: unknown): ParseResult {
     for (const entry of obj.sessions) {
       if (!validRecord(entry) || seen.has(entry.id)) { dropped++; continue; }
       seen.add(entry.id);
-      // Ungültige claudeSessionId fällt weg (die Cockpit-id gilt), nie ein Grund für die Kaputt-Notice.
+      // Fremde oder ungültige Gesprächs-IDs fallen still weg.
       const { claudeSessionId, codexSessionId, ...rest } = entry;
+      const source = providerFor(entry.kind)?.status;
       sessions.push({
         ...rest,
         ...(isClaudeLike(entry.kind) && isUuid(claudeSessionId) ? { claudeSessionId } : {}),
-        ...(entry.kind === "codex" && isUuid(codexSessionId) ? { codexSessionId } : {}),
+        ...(source === "codex-rollout" && isUuid(codexSessionId) ? { codexSessionId } : {}),
       });
     }
     if (dropped > 0) reasons.push((t) => t["main.dataDropped"](dropped));
@@ -203,9 +216,21 @@ export function parseData(raw: unknown): ParseResult {
   const { settings, invalid } = parseSettings(obj.settings);
   if (invalid.length > 0) reasons.push((t) => t["main.dataSettings"](invalid.join(", ")));
   const handoffTransfers = parseHandoffTransfers(obj.handoffTransfers);
+  const setup = asObject(obj.fccSetup);
+  const fccSetup = setup && isText(setup.commit) && typeof setup.port === "number" && validFccPort(setup.port)
+    ? { commit: setup.commit, port: setup.port } : null;
+  const fccConfirmedFolders = parseStringList(obj.fccConfirmedFolders).filter(path => path.startsWith("/") && !path.includes("\0"));
   const autoHandoffs = parseAutoHandoffs(obj.autoHandoffs, new Set(sessions.map((s) => s.id)));
   return {
-    data: { schemaVersion: 1, sessions, settings, recentSkills: parseRecents(obj.recentSkills), openAtUnload: parseIdList(obj.openAtUnload), dashboardAtUnload: parseDashboardMemo(obj.dashboardAtUnload), briefingDone: parseBriefingDone(obj.briefingDone), remindersDone: parseRemindersDone(obj.remindersDone), tasksDone: parseTasksDone(obj.tasksDone), ...(handoffTransfers.length > 0 ? { handoffTransfers } : {}), ...(Object.keys(autoHandoffs).length > 0 ? { autoHandoffs } : {}) },
+    data: {
+      schemaVersion: 1, sessions, settings, recentSkills: parseRecents(obj.recentSkills), openAtUnload: parseStringList(obj.openAtUnload),
+      dashboardAtUnload: parseDashboardMemo(obj.dashboardAtUnload), briefingDone: parseBriefingDone(obj.briefingDone),
+      remindersDone: parseRemindersDone(obj.remindersDone), tasksDone: parseTasksDone(obj.tasksDone),
+      ...(fccSetup ? { fccSetup } : {}),
+      ...(fccConfirmedFolders.length > 0 ? { fccConfirmedFolders } : {}),
+      ...(handoffTransfers.length > 0 ? { handoffTransfers } : {}),
+      ...(Object.keys(autoHandoffs).length > 0 ? { autoHandoffs } : {}),
+    },
     reason: reasons.length > 0 ? (t) => reasons.map((reason) => reason(t)).join("; ") : null,
   };
 }

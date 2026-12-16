@@ -1,4 +1,4 @@
-import { programChoices, splitCommandLine } from "../src/core/programs";
+import { programChoices, splitCommandLine, validCustomCommand } from "../src/core/programs";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_HIDDEN_PROJECT_DIRS } from "../src/core/constants";
 import { claudeProjectDirName, dirKey, normalizeDir, handoffChoices, parseExtraDirs, loadProjectDirs, parseHiddenDirs, sessionChoices, vaultFirst, type SessionChoice } from "../src/core/new-session";
@@ -213,6 +213,14 @@ describe("Ausgeblendete Ordner (Nachtrag Abend 41)", () => {
 describe("Programmwahl", () => {
   const custom = [{ name: "Demo", commandLine: 'demo "a b"' }];
 
+  it("bewahrt die Programmnamen und reserviert nur Claude und Codex", () => {
+    expect(programChoices(custom, true, "")).toEqual([
+      { kind: "claude", name: "claude" }, { kind: "codex", name: "codex" }, { kind: "command", ...custom[0] },
+    ]);
+    for (const name of [" Claude ", "CODEX"]) expect(validCustomCommand({ name, commandLine: "demo" })).toBe(false);
+    for (const name of ["fcc", "FCC"]) expect(validCustomCommand({ name, commandLine: "demo" })).toBe(true);
+  });
+
   it("stellt den verfügbaren Standard voran und fällt sonst auf Claude zurück", () => {
     expect(programChoices([], false, "codex").map((p) => p.kind)).toEqual(["claude"]);
     expect(programChoices(custom, true, "codex").map((p) => p.kind)).toEqual(["codex", "claude", "command"]);
@@ -320,4 +328,26 @@ describe("Extras: ..-Segmente", () => {
     const extra = parseExtraDirs("/a/nichtda/../src", "/h");
     expect(sessionChoices("/v", "/h", "/p", [], undefined, [], "darwin", extra).map((c) => c.cwd)).toEqual(["/v", "/h"]);
   });
+});
+
+it("erhält eigene Befehle namens fcc und FCC", () => {
+  for (const name of ["fcc", "FCC"]) {
+    const command = { name, commandLine: "mein-programm --test" };
+    expect(validCustomCommand(command)).toBe(true);
+    const list = programChoices([command], true, name, false, {
+      available: true, preferred: false,
+    });
+    expect(list[0]).toEqual({ kind: "command", ...command });
+    expect(list.filter(p => p.kind === "fcc-proxy")).toHaveLength(1);
+    expect(programChoices([command], true, name, true, {
+      available: true, preferred: true,
+    })).toEqual([{ kind: "command", ...command }]);
+  }
+});
+
+it("unterscheidet die eingebaute Standardwahl vom Befehlsnamen", () => {
+  const custom = [{ name: "fcc", commandLine: "mein-programm" }];
+  expect(programChoices(custom, true, "fcc", false, {
+    available: true, preferred: true,
+  })[0].kind).toBe("fcc-proxy");
 });

@@ -29,16 +29,19 @@ describe("Cockpit-Ansicht: eine Quelle, kein zweiter Lader", () => {
   });
 
   it("die Lader stehen nur an ihrem Ort: Schnappschuss, Research-Speicher, GitHub-Abruf, git pull", () => {
-    expect(filesWith(/\breadSnapshotFile\(/)).toEqual(["src/host/usage-card.ts", "src/host/usage-fs.ts"]);
+    // Neben der Usage-Karte liest nur die Terminal-Fußleiste den Schnappschuss.
+    expect(filesWith(/\breadSnapshotFile\(/)).toEqual(["src/host/provider-status.ts", "src/host/usage-card.ts", "src/host/usage-fs.ts"]);
+    expect(count(/\breadSnapshotFile\(/g)).toBe(3); // Definition und je ein Aufruf
     expect(filesWith(/\bfetchSearch\(/)).toEqual(["src/host/research-card.ts", "src/host/research-fetch.ts"]);
     expect(filesWith(/\brunGitPull\(/)).toEqual(["src/host/git-pull.ts"]);
     expect(filesWith(/\breadResearchCache\(/)).toEqual(["src/host/research-card.ts", "src/host/research-fs.ts"]);
-    expect(filesWith(/\brequestUrl\b/)).toEqual(["src/host/native-download-fetch.ts", "src/host/research-fetch.ts", "src/host/telegram-send.ts"]);
+    expect(filesWith(/\brequestUrl\b/)).toEqual(["src/host/fcc-api.ts", "src/host/native-download-fetch.ts", "src/host/research-fetch.ts", "src/host/telegram-send.ts"]);
   });
 
-  it("der Codex-Signalleser ergänzt die bestehenden Timer, das Cockpit bleibt timerfrei", () => {
+  it("Codex-Signalleser und Terminal-Fußleiste ergänzen die bestehenden Timer, das Cockpit bleibt timerfrei", () => {
     expect(filesWith(INTERVAL)).toEqual(["src/host/research-card.ts", "src/host/terminal-view.ts", "src/main.ts"]);
-    expect(count(new RegExp(INTERVAL.source, "g"))).toBe(5);
+    expect(count(new RegExp(INTERVAL.source, "g"))).toBe(6);
+    expect(read("src/host/terminal-view.ts").match(/setInterval\([^\n]*PROVIDER_POLL_MS\)/g)).toHaveLength(1);
     expect('globalThis["setInterval"](f, 1)').toMatch(INTERVAL);
   });
 

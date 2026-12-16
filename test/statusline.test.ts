@@ -3,6 +3,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { OBS_SLACK_SEC } from "../src/core/usage";
+import { FCC_SESSION_FILES_DIR } from "../src/core/constants";
+import { readClaudeStatus } from "../src/host/provider-status";
 import { ON_WINDOWS } from "./helpers/platform";
 
 // Statuszeile (Abend 13, Teil B): das Skript statusline/statusline-command.sh wird als Prozess
@@ -89,6 +92,8 @@ function lauf(
     now?: number;
     quota?: Record<string, unknown>;
     provider?: string;
+    cockpitProvider?: string;
+    ordner?: Pick<Lauf, "home" | "dir">;
     anderesProfil?: boolean;
     tokens?: string | object | null;
     homeBlockiert?: boolean;
@@ -102,8 +107,8 @@ function lauf(
     pfadVorn?: string;
   } = {},
 ): Lauf {
-  const dir = temp();
-  const home = temp();
+  const dir = opts.ordner?.dir ?? temp();
+  const home = opts.ordner?.home ?? temp();
   if (opts.homeBlockiert) writeFileSync(join(home, ".claude"), "ich bin eine Datei");
   const u = opts.usage;
   if (u !== undefined && u !== null) {
@@ -142,6 +147,7 @@ function lauf(
       PATH: opts.pfadVorn ? `${opts.pfadVorn}:${process.env.PATH}` : process.env.PATH,
       HOME: home,
       CLAUDE_CODE_USE_BEDROCK: opts.provider ?? (opts.quota ? "" : "1"),
+      ...(opts.cockpitProvider !== undefined ? { GLASSCOCKPIT_PROVIDER: opts.cockpitProvider } : {}),
       TZ: "Europe/Berlin",
       LANG: "de_DE.UTF-8",
       COCKPIT_NOW: String(opts.now ?? NOW),
@@ -212,12 +218,19 @@ describe.skipIf(ON_WINDOWS)("Statuszeile: Zeile 1 und 2", () => {
       expect(lauf(eingabe({ effort: { level: "a".repeat(17) } })).plain).toBe(ohne);
     });
 
-    it("die Sitzungsdatei bleibt ohne Effort (das Cockpit liest ihn nicht)", () => {
+    it("speichert gültigen Effort ohne Änderung der sichtbaren Statuszeile", () => {
       const r = lauf(eingabe({ sessionId: UUID, effort: { level: "xhigh" } }));
-      expect(Object.keys(sitzung(r)).sort()).toEqual(
-        ["api_at", "api_ms", "context_tokens", "model", "session_id", "used_percentage", "written_at"].sort(),
-      );
-      expect(sitzung(r).model).toBe("Opus 5.5");
+      expect(sitzung(r)).toMatchObject({ model: "Opus 5.5", effort: "xhigh" });
+      expect(r.plain).toContain("Opus 5.5 · xhigh");
+      expect(sitzung(lauf(eingabe({ sessionId: UUID })))).not.toHaveProperty("effort");
+    });
+
+    it("lässt ungültigen Effort auch in der Sitzungsdatei weg", () => {
+      for (const level of ["high\n", "x\u001bhigh", "a".repeat(17), 3]) {
+        const r = lauf(eingabe({ sessionId: UUID, effort: { level } }));
+        expect(sitzung(r)).not.toHaveProperty("effort");
+        expect(r.plain).toBe("Opus 5.5 │ 82k (41%)");
+      }
     });
   });
 
@@ -591,6 +604,19 @@ describe("Statuszeile: Schnappschuss-Block und Laufzeit", () => {
 });
 
 describe("Statuszeile: Vorgaben", () => {
+  it("verwendet denselben FCC-Sitzungsordner wie das Plugin", () => {
+    const script = readFileSync(SKRIPT, "utf8");
+    const cockpit = script.match(/^cockpit_dir="\$\{COCKPIT_DIR:-\$HOME(\/[^}]+)\}"$/m)?.[1];
+    const fcc = script.match(/if \[ "\$cockpit_provider" = "fcc" \]; then\s+sdir="\$cockpit_dir(\/[^"]+)"/)?.[1];
+    expect(cockpit).toBeDefined();
+    expect(fcc).toBeDefined();
+    expect("~" + cockpit + fcc).toBe(FCC_SESSION_FILES_DIR);
+  });
+
+  it("kennzeichnet die erste Skriptfassung mit FCC-Trennung", () => {
+    expect(readFileSync(SKRIPT, "utf8")).toMatch(/^GLASSCOCKPIT_STATUSLINE_VERSION=1$/m);
+  });
+
   // Windows: Skript läuft in bash und braucht jq (Inventur H13)
   it.skipIf(ON_WINDOWS)("ohne COCKPIT_NOW und COCKPIT_DIR läuft das Skript mit echter Uhr und liest HOME/.claude/cockpit", () => {
     const home = temp();
@@ -613,6 +639,72 @@ describe("Statuszeile: Vorgaben", () => {
     for (const v of ["TEMPO_MARGIN=10", "FIVE_HOUR_WARN=90", "CTX_WARN=150000", "CTX_HANDOFF=175000", "PCT_YELLOW=70", "PCT_RED=90", "WINDOW_SLACK=600", "WINDOW_LEN_5H=18000", "WINDOW_LEN_MAX=604800", "DROP_MIN=2", "OBS_SLACK=60"]) {
       expect(s).toContain(v);
     }
+  });
+});
+
+describe.skipIf(ON_WINDOWS)("Statuszeile: FCC und Claude", () => {
+  const usagePfad = (r: Lauf) => join(r.home, ".claude", "cockpit", "usage.json");
+  const original = JSON.stringify({
+    written_at: NOW - OBS_SLACK_SEC,
+    rate_limits: { seven_day: { used_percentage: 17, resets_at: NOW + TAG } },
+  });
+
+  it.each([null, {}, { week: woche(99, 50) }])(
+    "FCC lässt den Claude-Stand bytegenau erhalten: %j", limits => {
+      const r = lauf(eingabe({ sessionId: UUID, limits }), { cockpitProvider: "fcc", usage: original });
+      expect(readFileSync(usagePfad(r), "utf8")).toBe(original);
+      expect(existsSync(join(r.dir, "sessions", UUID + ".json"))).toBe(false);
+      const own = join(r.dir, "fcc", "sessions", UUID + ".json");
+      expect(existsSync(own)).toBe(true);
+      expect(JSON.parse(readFileSync(own, "utf8"))).toMatchObject({
+        session_id: UUID, context_tokens: 82_000, used_percentage: 41,
+      });
+      expect(r.plain).not.toContain("17%");
+    },
+  );
+
+  it("FCC erzeugt bei fehlender Usage-Datei keine Datei", () => {
+    const r = lauf(eingabe({ sessionId: UUID, limits: { five: fuenf(90) } }), { cockpitProvider: "fcc" });
+    expect(existsSync(usagePfad(r))).toBe(false);
+  });
+
+  it("FCC liest keine Fable-Quote und kein 5h-Fenster des Kontos", () => {
+    const quota = {
+      observed_at: NOW,
+      five_hour: { used_percentage: 23, resets_at: NOW + 7800 },
+      fable: { used_percentage: 94, resets_at: NOW + TAG },
+    };
+    const input = eingabe({ sessionId: UUID });
+    expect(lauf(input, { quota }).plain).toContain("Fable 94%");
+    expect(lauf(input, { quota, cockpitProvider: "fcc" }).plain).toBe("Opus 5.5 │ 82k (41%)");
+  });
+
+  it("Claude und FCC mit gleicher Test-UUID schreiben getrennt", async () => {
+    const claude = lauf(eingabe({ sessionId: UUID, api: 1000, limits: { week: woche(17, 50) } }));
+    const dir = join(claude.dir, "sessions");
+    const pfad = join(dir, UUID + ".json");
+    const vorher = readFileSync(pfad, "utf8");
+    const lesen = () => readClaudeStatus(UUID, dir, usagePfad(claude), NOW * 1000);
+    const stand = await lesen();
+    expect(stand).toMatchObject({ tokens: 82_000, windows: [{ percent: 17 }] });
+
+    lauf(eingabe({
+      sessionId: UUID, api: 5000, kontext: 140_000, effort: { level: "high" }, limits: { week: woche(99, 50) },
+    }), { cockpitProvider: "fcc", ordner: claude });
+    expect(readFileSync(pfad, "utf8")).toBe(vorher);
+    expect(await lesen()).toEqual(stand);
+    const fccDir = join(claude.dir, "fcc", "sessions");
+    expect(await readClaudeStatus(UUID, fccDir, null, NOW * 1000))
+      .toMatchObject({ tokens: 140_000, effort: "high", windows: [] });
+    // Beim ersten FCC-Lauf darf der kleinere Merker von Claude kein api_at erzeugen.
+    expect(JSON.parse(readFileSync(join(fccDir, UUID + ".json"), "utf8")).api_at).toBeNull();
+  });
+
+  it("unmarkierter Claude aktualisiert Usage weiterhin", () => {
+    const r = lauf(eingabe({ sessionId: UUID, limits: { week: woche(99, 50) } }), { usage: original });
+    expect(datei(r).rate_limits.seven_day.used_percentage).toBe(99);
+    expect(sitzung(r).session_id).toBe(UUID);
+    expect(existsSync(join(r.dir, "fcc"))).toBe(false);
   });
 });
 

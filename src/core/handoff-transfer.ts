@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { isProviderId, type ProviderId } from "./providers";
 
-export type HandoffTargetKind = "claude" | "codex";
+export type HandoffTargetKind = ProviderId;
 
 interface HandoffIdentity {
   sourceId: string;
@@ -32,7 +33,6 @@ export type CommitHandoff = (transition: Transition) => Promise<HandoffResult>;
 
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 const isDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
-const isKind = (value: unknown): value is HandoffTargetKind => value === "claude" || value === "codex";
 const isBound = (status: unknown): status is BoundStatus =>
   status === "reserved" || status === "awaiting-confirmation" || status === "confirmed" || status === "uncertain";
 const success = (transfer: HandoffRecord, changed: boolean): TransitionResult => ({ ok: true, transfer, changed });
@@ -70,7 +70,7 @@ export class HandoffTransfer {
 
   ready(requestId: string, targetKind: HandoffTargetKind, targetCwd: string, handoffPath: string, nextTask: string): Promise<HandoffResult> {
     return this.update(requestId, (prior) => {
-      if (!isKind(targetKind) || !isText(targetCwd) || !isText(handoffPath) || !isText(nextTask)) {
+      if (!isProviderId(targetKind) || !isText(targetCwd) || !isText(handoffPath) || !isText(nextTask)) {
         return { ok: false, reason: "invalid" };
       }
       const nextTaskHash = createHash("sha256").update(JSON.stringify(nextTask)).digest("hex");
@@ -152,7 +152,7 @@ function parseHandoffRecord(value: unknown): HandoffRecord | null {
   if (!isText(sourceId) || !isText(requestId) || !isDay(startedDay)) return null;
   const identity = { sourceId, requestId, startedDay };
   if (status === "storing") return { ...identity, status };
-  if (!isKind(targetKind) || !isText(targetCwd) || !isText(handoffPath) ||
+  if (!isProviderId(targetKind) || !isText(targetCwd) || !isText(handoffPath) ||
       typeof nextTaskHash !== "string" || !/^[0-9a-f]{64}$/.test(nextTaskHash)) return null;
   const details = { ...identity, targetKind, targetCwd, handoffPath, nextTaskHash };
   if (status === "ready") return { ...details, status };

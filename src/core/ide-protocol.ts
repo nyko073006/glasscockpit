@@ -1,7 +1,7 @@
 // IDE-Brücke (Abend 16): Das Protokoll, mit dem Claude Code eine „IDE“ anspricht. Rein, ohne Netz und ohne Dateien.
 // Clean-Room nach PROTOCOL.md (coder/claudecode.nvim) und der Probe vom 05.10.2026 (claude 2.1.289). Das Protokoll ist nicht
 // offiziell dokumentiert und bei Updates schon gebrochen: Alles dazu liegt in src/core/ide-*.ts und src/host/ide-*.ts.
-import { DIFF_TOOLS, type DiffToolResult, type OpenDiffArgs, parseOpenDiffArgs } from "./ide-diff";
+import { DIFF_TOOLS, DIFF_TOOL_NAMES, type DiffToolResult, type OpenDiffArgs, parseOpenDiffArgs } from "./ide-diff";
 import { type Platform, isAbsolutePath, isRootRelative, joinPath, matchVaultCase, relativeInside, resolveAgainst, trimTrailingSep } from "./platform-path";
 
 /** Name im Lockfile und in serverInfo. Räumt auch die eigenen verwaisten Lockfiles auf. */
@@ -40,6 +40,18 @@ export interface RpcResponse {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isId = (v: unknown): v is string | number => typeof v === "string" || (typeof v === "number" && Number.isFinite(v));
+
+/** Die Probe sieht nur feste Namen und Versionsdaten, keine freien Client-Texte oder Werkzeugargumente. */
+export function ideRequestTrace(method: string, params: unknown): string {
+  if (method === "initialize" && isObject(params) && typeof params.protocolVersion === "string"
+    && /^\d{4}-\d{2}-\d{2}$/.test(params.protocolVersion)) {
+    return JSON.stringify({ method, protocolVersion: params.protocolVersion });
+  }
+  if (method === "tools/call" && isObject(params) && typeof params.name === "string" && DIFF_TOOL_NAMES.includes(params.name)) {
+    return JSON.stringify({ method, name: params.name });
+  }
+  return JSON.stringify({ method });
+}
 
 /** Eine Textnachricht des Clients: Anfrage (mit id), Benachrichtigung (ohne), Antwort des Clients oder ungültig. */
 export function parseMessage(text: string): ParsedMessage {

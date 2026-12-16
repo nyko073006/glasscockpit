@@ -61,6 +61,8 @@ export type DataCallback = (data: string) => void;
 export type ExitCallback = (exitCode: number) => void;
 
 export interface SessionHandle {
+  /** Gehört dieser Griff noch zur laufenden PTY unter seiner ID? */
+  isCurrent(): boolean;
   /** Ruft cb sofort einmal mit dem ganzen Ring auf, danach live. Gibt die Abmeldung zurück. */
   attach(cb: DataCallback): () => void;
   /** Ist die Sitzung schon beendet, kommt cb sofort. Gibt die Abmeldung zurück. */
@@ -209,6 +211,7 @@ export class SessionManager {
     const session = this.sessions.get(id);
     if (!session) return null;
     return {
+      isCurrent: () => this.sessions.get(id) === session && session.exitCode === null,
       attach: (cb) => {
         cb(replayOf(session));
         session.dataSubs.add(cb);

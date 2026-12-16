@@ -59,7 +59,7 @@ describe("Abend 19b Handoff-Knopf: Verdrahtung (Host nur per Textprüfung, echte
 
   it("ein leeres Präfix schaltet den Knopf aus: beim Zeichnen geprüft, und eine Einstellungsänderung zeichnet sofort neu (nur mit Leser)", () => {
     expect(view).toMatch(/const on = this\.deps\.settings\(\)\.handoffPrefix\.trim\(\) !== "";\s*this\.bar\?\.set\(blocks, on && id !== null \? this\.deps\.handoffs\.get\(id\) : null\);/);
-    expect(view).toMatch(/onSettingsChange\(\(\) => \{\s*this\.pane\?\.applyOptions\(this\.terminalOptions\(\)\);\s*if \(this\.reader\) this\.renderBar\(\);\s*(this\.updateOpenTasks\(\);\s*this\.refreshTitle\(\);\s*)?\}\)/);
+    expect(view).toMatch(/onSettingsChange\(\(\) => \{\s*this\.syncFooter\(\);\s*this\.pane\?\.applyOptions\(this\.terminalOptions\(\)\);\s*if \(this\.reader\) this\.renderBar\(\);\s*(this\.updateOpenTasks\(\);\s*this\.refreshTitle\(\);\s*)?\}\)/);
   });
 
   it("Rechnen nur im vorhandenen Poll: das Präfix kommt pro Aufruf frisch, der Leser rechnet auf dem gelesenen Text und öffnet die Datei nicht noch einmal", () => {
@@ -70,8 +70,11 @@ describe("Abend 19b Handoff-Knopf: Verdrahtung (Host nur per Textprüfung, echte
     expect(reader.match(/this\.readTail\(/g)).toHaveLength(1);
     // Der Dateiaufruf open(path, "r"); ein Methodenaufruf wie this.tasks.open(…) (Abend 28) öffnet keine Datei.
     expect(ohneKommentare(reader).match(/(?<![.\w])open\(/g)).toHaveLength(1);
-    // Kein neuer Timer in der View: der Poll-Takt ist der eine, der schon da war.
-    expect(ohneKommentare(view).match(/setInterval/g)).toHaveLength(1);
+    // Genau ein Transkript-Poll, daneben nur der unabhängige Statusabruf der Fußleiste.
+    const code = ohneKommentare(view);
+    expect(code.match(/setInterval/g)).toHaveLength(2);
+    expect(code).toContain("win.setInterval(() => void this.pollTranscript(), TRANSCRIPT_POLL_MS)");
+    expect(code).toContain("win.setInterval(poll, PROVIDER_POLL_MS)");
     expect(ohneKommentare(view)).not.toMatch(/setTimeout\([^)]*[Hh]andoff/);
   });
 

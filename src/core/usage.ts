@@ -13,6 +13,8 @@ import { de } from "./texts/de";
 import type { Texts } from "./texts/en";
 import type { Platform } from "./platform-path";
 import { effectiveWriteStatusFile } from "./settings";
+import { claudeIdOf, type SessionRecord } from "./session-model";
+import { isFccKind } from "./providers";
 
 export type WindowKey = "five_hour" | "seven_day";
 
@@ -111,7 +113,7 @@ export function usageView(snapshot: UsageSnapshot, nowMs: number, t: Texts = de)
 }
 
 /** Sekunden, um die die Beobachtung der Woche in der Zukunft liegen darf (wie `OBS_SLACK` der Statuszeile). */
-const OBS_SLACK_SEC = 60;
+export const OBS_SLACK_SEC = 60;
 
 /**
  * Nachtrag 44a: Ein abgelaufenes 5h-Fenster ohne Nachfolger gilt als nicht vorhanden. Seit einem Planwechsel liefert
@@ -242,6 +244,7 @@ export class TranscriptScanner {
   private dayStart = NaN;
   private tally = new TokenTally(0, 0);
   private offsets = new Map<string, number>();
+  private readonly fccIds = new Set<string>();
   private readonly fs: TranscriptFs;
 
   constructor(fs: TranscriptFs) {
@@ -254,9 +257,21 @@ export class TranscriptScanner {
     this.offsets = new Map();
   }
 
-  async scan(now: Date): Promise<TokenCount> {
+  private isFccTranscript(path: string): boolean {
+    // Hauptdatei <id>.jsonl und alles unter <id>/ (Sub-Agents, Workflows).
+    return this.fccIds.size > 0 && path.toLowerCase().replace(/\.jsonl$/, "").split(/[\\/]/).some(part => this.fccIds.has(part));
+  }
+
+  async scan(now: Date, sessions: readonly SessionRecord[] = []): Promise<TokenCount> {
     if (localDayStart(now) !== this.dayStart) this.reset(now);
-    const files = (await this.fs.list()).filter((f) => f.mtimeMs >= this.dayStart);
+    // Auch nach ID-Wechsel oder Schließen des Tabs bleiben die alten Transkripte FCC zugeordnet.
+    const known = this.fccIds.size;
+    for (const session of sessions) {
+      if (isFccKind(session.kind)) this.fccIds.add(claudeIdOf(session).toLowerCase());
+    }
+    // Erst später erkannte FCC-Dateien können bereits zum Höchstwert einer Nachricht beigetragen haben.
+    if (known !== this.fccIds.size && [...this.offsets.keys()].some(path => this.isFccTranscript(path))) this.reset(now);
+    const files = (await this.fs.list()).filter((f) => f.mtimeMs >= this.dayStart && !this.isFccTranscript(f.path));
     if (files.some((f) => f.size < (this.offsets.get(f.path) ?? 0))) this.reset(now);
     for (const f of files) {
       const from = this.offsets.get(f.path) ?? 0;

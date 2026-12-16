@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { FccServer } from "../src/host/fcc-server";
 import { KILL_GRACE_MS } from "../src/core/constants";
 import { ViewTracker } from "../src/core/view-tracker";
 import { FakeTimers } from "./helpers/fakes";
@@ -11,6 +12,38 @@ function setup(graceMs?: number) {
 }
 
 describe("ViewTracker", () => {
+  it("hält den eigenen FCC-Server beim Verschieben und beendet ihn nach genau einer Schonfrist", async () => {
+    const timers = new FakeTimers();
+    let running = false;
+    let exit!: () => void;
+    const exited = new Promise<void>(resolve => { exit = resolve; });
+    const stop = vi.fn(async () => { running = false; exit(); });
+    const spawn = vi.fn(async () => {
+      running = true;
+      return { pid: 7, alive: () => running, stop, exited };
+    });
+    const server = new FccServer({
+      spawn, timers, now: () => timers.now,
+      check: async port => running ? {
+        kind: "running", status: { port, instanceId: "a".repeat(32), state: "running", windows: [], targets: null },
+      } : { kind: "absent" },
+    });
+    const tracker = new ViewTracker(id => { void server.release(id); }, timers);
+    await server.acquire("tab-a", 8082, true);
+    expect(KILL_GRACE_MS).toBe(3000);
+    tracker.open("tab-a");
+    tracker.close("tab-a");
+    timers.advance(2999);
+    tracker.open("tab-a");
+    timers.advance(3001);
+    expect(stop).not.toHaveBeenCalled();
+    tracker.close("tab-a");
+    timers.advance(3000);
+    await Promise.resolve();
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
   it("Schonfrist ist KILL_GRACE_MS = 3000 und Standard", () => {
     expect(KILL_GRACE_MS).toBe(3000);
     const { tracker, timers, beendet } = setup();
